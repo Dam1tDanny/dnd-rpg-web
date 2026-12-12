@@ -9,6 +9,14 @@ import { CLASS_REGISTRY, POTION, SPECIES_REGISTRY, xpForLevel, type Monster } fr
 import { randint } from "../game/rng.js";
 import { Journal } from "./journal.js";
 import { GridMap } from "./gridmap.js";
+import {
+  CLASS_ART,
+  HERO_ART,
+  MONSTER_ART,
+  eventArtForLines,
+  locationArt,
+  type ArtImage,
+} from "./art.js";
 
 /** Escape user text before injecting it into innerHTML templates. */
 function esc(s: string): string {
@@ -35,6 +43,11 @@ export class App {
   private monsterStartHp = 1;
   /** The tappable battle board for the current fight (null outside combat). */
   private gridMap: GridMap | null = null;
+  /**
+   * Event illustration currently replacing the adventure backdrop
+   * (null = show the location art for the current distance).
+   */
+  private sceneArtOverride: ArtImage | null = null;
 
   // Character-creation picks (defaults mirror the Python version's option 1).
   private pickedSpecies = "Human";
@@ -73,17 +86,20 @@ export class App {
       .join("");
 
     const classCards = Object.entries(CLASS_REGISTRY)
-      .map(
-        ([name, c]) => `
+      .map(([name, c]) => {
+        const art = CLASS_ART[name];
+        return `
         <button class="pick-card ${name === this.pickedClass ? "selected" : ""}" data-class="${esc(name)}">
+          ${art ? `<img class="pick-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />` : ""}
           <span class="pick-name">${esc(name)}</span>
           <span class="pick-sub">${esc(c.weapon)} · ${esc(c.stat.replace("_Mod", ""))}</span>
           <span class="pick-desc">✨ ${esc(c.ability)} — ${esc(c.ability_desc)}</span>
-        </button>`
-      )
+        </button>`;
+      })
       .join("");
 
     this.root.innerHTML = `
+      <div class="hero-banner"><img src="${HERO_ART.src}" alt="${esc(HERO_ART.alt)}" draggable="false" /></div>
       <h1 class="title">🐉 D&amp;D Location RPG</h1>
       <p class="subtitle">Web alpha — the Trinket prototype, now with buttons</p>
 
@@ -104,7 +120,7 @@ export class App {
 
       <div class="card" id="preview-card"></div>
 
-      <button class="btn" id="begin-btn">⚔️ Begin Adventure</button>
+      <div class="action-footer"><button class="btn" id="begin-btn">⚔️ Begin Adventure</button></div>
     `;
 
     const nameInput = this.root.querySelector<HTMLInputElement>("#hero-name")!;
@@ -148,15 +164,21 @@ export class App {
     const preview = this.root.querySelector("#preview-card");
     if (!preview) return;
     const hero = new Character(this.heroName, this.pickedSpecies, this.pickedClass);
+    const art = CLASS_ART[this.pickedClass];
     preview.innerHTML = `
-      <div class="bar-label"><span>❤️ HP</span><strong>${hero.hp}/${hero.maxHp}</strong></div>
-      <div class="hpbar"><div style="width:${hpWidth(hero.hp, hero.maxHp)}"></div></div>
-      <div class="stat-chips">
-        <span>🛡️ AC <strong>${hero.ac}</strong></span>
-        <span>🗡️ <strong>${esc(hero.weapon)}</strong> (1d${hero.damageDice})</span>
-      </div>
-      <div class="hint" style="text-align:left;margin-top:8px">
-        ✨ ${esc(hero.classAbility)} — ${esc(hero.abilityDesc)}
+      <div class="preview-flex">
+        ${art ? `<img class="preview-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />` : ""}
+        <div class="preview-stats">
+          <div class="bar-label"><span>❤️ HP</span><strong>${hero.hp}/${hero.maxHp}</strong></div>
+          <div class="hpbar"><div style="width:${hpWidth(hero.hp, hero.maxHp)}"></div></div>
+          <div class="stat-chips">
+            <span>🛡️ AC <strong>${hero.ac}</strong></span>
+            <span>🗡️ <strong>${esc(hero.weapon)}</strong> (1d${hero.damageDice})</span>
+          </div>
+          <div class="hint" style="text-align:left;margin-top:8px">
+            ✨ ${esc(hero.classAbility)} — ${esc(hero.abilityDesc)}
+          </div>
+        </div>
       </div>
     `;
   }
@@ -166,13 +188,20 @@ export class App {
   private showAdventure(): void {
     if (!this.player || !this.engine) return;
     this.setMode("adventure");
+    this.sceneArtOverride = null;
     const player = this.player;
     const engine = this.engine;
+    const heroArt = CLASS_ART[player.className];
+    const scene = locationArt(engine.totalDistance);
 
     this.root.innerHTML = `
+      <div class="scene-banner"><img id="scene-art" src="${scene.src}" alt="${esc(scene.alt)}" draggable="false" /></div>
       <div class="card hero-bar">
         <div class="sheet-btn-row">
-          <div class="hero-name">${esc(player.name)}</div>
+          <div class="hero-name-row">
+            ${heroArt ? `<img class="hero-thumb" src="${heroArt.src}" alt="${esc(heroArt.alt)}" draggable="false" />` : ""}
+            <div class="hero-name">${esc(player.name)}</div>
+          </div>
           <button class="btn secondary btn-small" id="sheet-btn" aria-label="Open character sheet">🎒</button>
         </div>
         <div class="hero-sub">${esc(player.speciesName)} · ${esc(player.className)} · <strong>Level ${player.level}</strong></div>
@@ -204,8 +233,10 @@ export class App {
 
       <div id="journal-slot"></div>
 
-      <button class="btn walk-btn" id="walk-btn">🚶 Walk</button>
-      <p class="hint">Each tap covers ground. At the next checkpoint, something finds you…</p>
+      <div class="action-footer">
+        <button class="btn walk-btn" id="walk-btn">🚶 Walk</button>
+        <p class="hint walk-hint">Each tap covers ground. At the next checkpoint, something finds you…</p>
+      </div>
     `;
 
     this.journal.element.classList.remove("combat-log");
@@ -228,6 +259,10 @@ export class App {
 
     this.root.querySelector("#walk-btn")!.addEventListener("click", () => {
       const { lines, monster } = engine.walk(randint(40, 90));
+      // An environmental event swaps the backdrop to its illustration
+      // until the next walk; otherwise the backdrop tracks distance
+      // (forest trail, then deep forest past 600m).
+      this.sceneArtOverride = eventArtForLines(lines);
       this.journal.addMany(lines);
       this.updateAdventureBars();
       if (monster) this.showCombat(monster);
@@ -263,6 +298,13 @@ export class App {
     // The drink button is only useful with a potion in hand and HP missing.
     const drinkBtn = this.root.querySelector<HTMLButtonElement>("#drink-potion-btn");
     if (drinkBtn) drinkBtn.disabled = this.player.potions <= 0 || this.player.hp >= this.player.maxHp;
+    // Backdrop: event illustration when one just fired, else location art.
+    const sceneImg = this.root.querySelector<HTMLImageElement>("#scene-art");
+    if (sceneImg) {
+      const scene = this.sceneArtOverride ?? locationArt(this.engine.totalDistance);
+      if (sceneImg.getAttribute("src") !== scene.src) sceneImg.src = scene.src;
+      sceneImg.alt = scene.alt;
+    }
   }
 
   /**
@@ -277,10 +319,12 @@ export class App {
     if (!this.player || this.root.querySelector("#sheet-overlay")) return;
     const lines = this.player.summaryLines();
     const [title, ...rest] = lines;
+    const art = CLASS_ART[this.player.className];
     const overlay = document.createElement("div");
     overlay.id = "sheet-overlay";
     overlay.innerHTML = `
       <div class="sheet-card">
+        ${art ? `<img class="sheet-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />` : ""}
         <h2 class="sheet-title">${esc(title ?? "🗡️ HERO PROFILE")}</h2>
         ${rest.map((l) => `<div class="journal-line">${esc(l)}</div>`).join("")}
         <button class="btn" id="sheet-back-btn" style="margin-top:12px">← Back</button>
@@ -309,17 +353,30 @@ export class App {
       )
       .join("");
 
+    const monsterArt = MONSTER_ART[monster.name];
+    const heroArt = CLASS_ART[player.className];
+
     this.root.innerHTML = `
       <div class="card combatants">
         <div class="combatant">
-          <div class="monster-name">👹 ${esc(monster.name)}</div>
-          <div class="bar-label"><span>❤️ Enemy</span><strong id="mon-hp-text">${monster.hp}</strong></div>
-          <div class="hpbar monster"><div id="mon-hp-fill" style="width:100%"></div></div>
+          <div class="combatant-head">
+            ${monsterArt ? `<img class="combatant-art" src="${monsterArt.src}" alt="${esc(monsterArt.alt)}" draggable="false" />` : ""}
+            <div class="combatant-info">
+              <div class="monster-name">👹 ${esc(monster.name)}</div>
+              <div class="bar-label"><span>❤️ Enemy</span><strong id="mon-hp-text">${monster.hp}</strong></div>
+              <div class="hpbar monster"><div id="mon-hp-fill" style="width:100%"></div></div>
+            </div>
+          </div>
         </div>
         <div class="combatant">
-          <div class="hero-name">${esc(player.name)}</div>
-          <div class="bar-label"><span>❤️ You</span><strong id="pl-hp-text">${player.hp}/${player.maxHp}</strong></div>
-          <div class="hpbar"><div id="pl-hp-fill" style="width:${hpWidth(player.hp, player.maxHp)}"></div></div>
+          <div class="combatant-head">
+            ${heroArt ? `<img class="combatant-art" src="${heroArt.src}" alt="${esc(heroArt.alt)}" draggable="false" />` : ""}
+            <div class="combatant-info">
+              <div class="hero-name">${esc(player.name)}</div>
+              <div class="bar-label"><span>❤️ You</span><strong id="pl-hp-text">${player.hp}/${player.maxHp}</strong></div>
+              <div class="hpbar"><div id="pl-hp-fill" style="width:${hpWidth(player.hp, player.maxHp)}"></div></div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -331,7 +388,7 @@ export class App {
 
       <div id="journal-slot"></div>
 
-      <div id="combat-controls">
+      <div id="combat-controls" class="action-footer">
         <div class="btn-row">
           <button class="btn" id="attack-btn">⚔️ Attack</button>
           <button class="btn secondary" id="wait-btn">⏳ Wait</button>

@@ -558,3 +558,236 @@ h3 {
   background: var(--green);
   opacity: 0.8;
 }
+
+/* ---------- art pass (Dec 12 2026) ---------- */
+/* Every art slot has a fixed height or aspect ratio, so images never
+   shift the layout on the viewport-locked screens. */
+
+.hero-banner,
+.scene-banner {
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  flex: none;
+  background: var(--bg2);
+}
+.hero-banner img,
+.scene-banner img {
+  display: block;
+  width: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+.hero-banner img {
+  height: 16dvh;
+  object-position: center 32%;
+}
+.scene-banner img {
+  height: 15dvh;
+  object-position: center 40%;
+}
+@media (max-height: 560px) {
+  .hero-banner img {
+    height: 10dvh;
+  }
+  .scene-banner img {
+    height: 11dvh;
+  }
+}
+
+.pick-art {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  object-position: center 18%;
+  border-radius: 8px;
+  margin-bottom: 8px;
+  background: var(--bg);
+  user-select: none;
+}
+
+.preview-flex {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.preview-art {
+  width: 84px;
+  height: 84px;
+  flex: none;
+  object-fit: cover;
+  object-position: center 18%;
+  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  background: var(--bg2);
+  user-select: none;
+}
+.preview-stats {
+  flex: 1;
+  min-width: 0;
+}
+
+.hero-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.hero-thumb {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  object-fit: cover;
+  object-position: center 18%;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  background: var(--bg2);
+  user-select: none;
+}
+
+.combatant-head {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.combatant-art {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  object-fit: cover;
+  object-position: center 18%;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  background: var(--bg2);
+  user-select: none;
+}
+.combatant-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.sheet-art {
+  display: block;
+  width: 100%;
+  height: 200px;
+  object-fit: cover;
+  object-position: center 22%;
+  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  background: var(--bg2);
+  margin-bottom: 10px;
+  user-select: none;
+}
+
+/* ---------- viewport safety: primary actions always reachable ---------- */
+/* The exact-fit viewport layouts above assume the fixed content fits.
+   In landscape (or with browser chrome / a keyboard eating height) it
+   does not: fixed blocks + picker/journal minimums exceed 100dvh and
+   the Begin/Walk/combat buttons used to fall below the fold with no
+   way to scroll to them. Fix, in layers:
+   1. #app itself is the scroll container (works inside the itch.io
+      iframe, unlike page scrolling), so overflow is always reachable.
+   2. Primary actions live in a sticky footer pinned to the bottom of
+      that scrollport — visible and tappable at any viewport height,
+      no scrolling required.
+   3. Short screens compact the fixed blocks so less scrolling is
+      needed in the first place. */
+html,
+body {
+  height: 100%;
+}
+body {
+  overflow: hidden;
+}
+#app.creation-mode,
+#app.adventure-mode,
+#app.combat-mode {
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+.action-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  flex: none;
+  align-self: stretch;
+  padding-top: 10px;
+  background: linear-gradient(180deg, rgba(20, 16, 29, 0), var(--bg) 22px);
+}
+.action-footer .walk-hint {
+  margin: 6px 0 0;
+}
+/* Character-sheet Back button gets the same treatment inside its
+   own scrollable overlay. */
+#sheet-back-btn {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+}
+
+/* Short screens (landscape phones, split-screen, keyboard up):
+   shrink every fixed-height block so the flexible areas keep room. */
+@media (max-height: 560px) {
+  #app.creation-mode .subtitle,
+  .action-footer .walk-hint {
+    display: none;
+  }
+  #app.creation-mode .title {
+    font-size: 1.1rem;
+  }
+  #app.creation-mode .card {
+    padding: 8px 10px;
+  }
+  #app.creation-mode .picker-wrap {
+    min-height: 72px;
+  }
+  .hero-banner img {
+    height: 64px;
+  }
+  .scene-banner img {
+    height: 64px;
+  }
+  .preview-art {
+    width: 56px;
+    height: 56px;
+  }
+  .combatant-art {
+    width: 40px;
+    height: 40px;
+  }
+  #app.adventure-mode #journal-slot,
+  #app.combat-mode #journal-slot {
+    min-height: 40px;
+  }
+  #app.combat-mode .battle-grid {
+    width: min(100%, 34dvh);
+  }
+}
+@media (max-height: 430px) {
+  .hero-banner img,
+  .scene-banner img {
+    height: 44px;
+  }
+  #app.creation-mode .picker-wrap {
+    min-height: 60px;
+  }
+  .preview-art {
+    width: 44px;
+    height: 44px;
+  }
+  .btn {
+    min-height: 48px;
+  }
+  .walk-btn {
+    min-height: 52px;
+  }
+  #app.combat-mode #combat-controls .btn {
+    min-height: 42px;
+    font-size: 0.95rem;
+  }
+}

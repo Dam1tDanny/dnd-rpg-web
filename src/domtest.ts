@@ -45,6 +45,18 @@ check("9 species cards", speciesCards.length === 9);
 check("12 class cards", classCards.length === 12);
 (speciesCards[4] as HTMLElement).click(); // Dragonborn
 (classCards[0] as HTMLElement).click(); // Fighter
+// Art pass: banner, class portraits, and preview portrait must render
+// from inlined data URIs (no external files in the single-file build).
+const heroImg = root.querySelector<HTMLImageElement>(".hero-banner img");
+check("hero banner art inlined", !!heroImg && heroImg.src.startsWith("data:image/webp"));
+const pickArt = root.querySelectorAll<HTMLImageElement>(".pick-art");
+check("12 class portraits inlined", pickArt.length === 12 &&
+  [...pickArt].every((i) => i.src.startsWith("data:image/webp")));
+const previewArt = root.querySelector<HTMLImageElement>(".preview-art");
+check("preview portrait inlined", !!previewArt && previewArt.src.startsWith("data:image/webp"));
+// The Begin button must live in the sticky action footer so it stays
+// reachable at any viewport height (landscape regression, Dec 12).
+check("begin button in sticky footer", !!root.querySelector(".action-footer #begin-btn"));
 check("begin button exists", click("#begin-btn"));
 check("sheet button on adventure", !!root.querySelector("#sheet-btn"));
 check("sheet opens", click("#sheet-btn") && !!root.querySelector("#sheet-overlay"));
@@ -53,6 +65,11 @@ check("sheet back button closes it", click("#sheet-back-btn") && !root.querySele
 
 // ---- adventure screen ----
 check("walk button appears", !!root.querySelector("#walk-btn"));
+check("walk button in sticky footer", !!root.querySelector(".action-footer #walk-btn"));
+const sceneImg = root.querySelector<HTMLImageElement>(".scene-banner img");
+check("scene backdrop art inlined", !!sceneImg && sceneImg.src.startsWith("data:image/webp"));
+const heroThumb = root.querySelector<HTMLImageElement>(".hero-thumb");
+check("hero thumb art inlined", !!heroThumb && heroThumb.src.startsWith("data:image/webp"));
 check("shop present", !!root.querySelector("#buy-potion-btn"));
 check("XP bar present", !!root.querySelector("#adv-xp-fill"));
 check("journal log present", !!root.querySelector(".journal"));
@@ -209,6 +226,10 @@ check("sheet button in combat", !!root.querySelector("#sheet-btn"));
 check("sheet opens over combat", click("#sheet-btn") && !!root.querySelector("#sheet-overlay"));
 check("sheet back returns to combat intact", click("#sheet-back-btn") && !!root.querySelector("#attack-btn"));
 check("battle grid renders", !!root.querySelector(".battle-grid"));
+check("combat controls in sticky footer", !!root.querySelector("#combat-controls.action-footer"));
+const combatArt = root.querySelectorAll<HTMLImageElement>(".combatant-art");
+check("monster + hero combat portraits inlined", combatArt.length === 2 &&
+  [...combatArt].every((i) => i.src.startsWith("data:image/webp")));
 const pTok = root.querySelector(".gcell.player-token") as HTMLElement | null;
 const mTok = root.querySelector(".gcell.monster-token") as HTMLElement | null;
 check("hero and monster tokens on the board", !!pTok && !!mTok);
