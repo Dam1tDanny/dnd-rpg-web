@@ -172,12 +172,12 @@ h3 {
   min-height: 0;
   height: auto;
 }
-/* Shop buttons share one row on the adventure screen. */
-#app.adventure-mode .shop-row {
+/* Shop buttons share one row (in the menu overlay). */
+.shop-row {
   display: flex;
   gap: 8px;
 }
-#app.adventure-mode .shop-row .btn {
+.shop-row .btn {
   flex: 1;
 }
 /* Combat: compact cards, two-column HP header, capped battle map. */
@@ -428,7 +428,8 @@ h3 {
    journal scroll box, where the old sticky block covered the log text on
    phones. Fixed full-viewport panel; Back closes it without touching the
    adventure/combat screen underneath. */
-#sheet-overlay {
+#sheet-overlay,
+#menu-overlay {
   position: fixed;
   inset: 0;
   z-index: 50;
@@ -466,6 +467,37 @@ h3 {
   padding: 6px 12px;
   font-size: 1rem;
   flex: none;
+}
+/* 🧙 Hero + 🎒 Menu sit side by side in the hero bar. */
+.hero-btns {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+/* ---------- menu overlay (shop + inventory) ---------- */
+.menu-section {
+  font-size: 1rem;
+  margin: 14px 0 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--card-border);
+}
+.inv-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 2px;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+.inv-row strong {
+  color: var(--text);
+  text-align: right;
+}
+.menu-feedback {
+  min-height: 1.2em;
+  margin: 8px 0 0;
+  text-align: left;
 }
 
 /* ---------- combat flow ---------- */
@@ -583,7 +615,7 @@ h3 {
   object-position: center 32%;
 }
 .scene-banner img {
-  height: 15dvh;
+  height: 24dvh;
   object-position: center 40%;
 }
 @media (max-height: 560px) {
@@ -724,7 +756,8 @@ body {
 }
 /* Character-sheet Back button gets the same treatment inside its
    own scrollable overlay. */
-#sheet-back-btn {
+#sheet-back-btn,
+#menu-back-btn {
   position: sticky;
   bottom: 0;
   z-index: 5;
@@ -789,5 +822,193 @@ body {
   #app.combat-mode #combat-controls .btn {
     min-height: 42px;
     font-size: 0.95rem;
+  }
+}
+
+/* ---------- 3D exploration (Thornwood Clearing) ---------- */
+/* The scene sits in page flow where the .scene-banner was — NOT fixed
+   fullscreen like prototype-3d. Overlay values ported from the
+   prototype's <style>, scoped under .explore3d and switched to
+   position:absolute. Overlays are pointer-events:none (joystick is
+   visual only); input is handled on the .explore3d root. */
+/* The slot flexes (3 shares vs the journal's 1) so the scene takes
+   the space the shop/next-event cards used to eat, and the whole
+   adventure screen fits portrait without scrolling. The scene's
+   ResizeObserver tracks the element, so the canvas follows. */
+#explore-slot {
+  flex: 3 1 0;
+  min-height: 240px;
+  display: flex;
+}
+.explore3d {
+  position: relative;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  touch-action: none;
+  background: #1a1428;
+}
+.explore3d canvas {
+  display: block;
+}
+
+/* HUD top bar: distance, next checkpoint, fps. */
+.explore3d .explore-hud {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: calc(10px + env(safe-area-inset-top)) 14px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  pointer-events: none;
+  z-index: 5;
+  font-size: 0.8rem;
+  color: var(--text);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+  line-height: 1.35;
+}
+.explore3d .explore-dist {
+  font-family: Georgia, "Times New Roman", serif;
+  color: var(--gold);
+  font-size: 1rem;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+}
+.explore3d .explore-cp,
+.explore3d .explore-fps {
+  color: var(--muted);
+  font-size: 0.7rem;
+  text-align: right;
+}
+
+/* Transient message, bottom-center above the joystick. */
+.explore3d .explore-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 118px;
+  transform: translateX(-50%) translateY(8px);
+  max-width: min(92%, 480px);
+  width: max-content;
+  background: rgba(34, 26, 48, 0.94);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  font-size: 0.92rem;
+  line-height: 1.4;
+  text-align: center;
+  z-index: 6;
+  opacity: 0;
+  transition: opacity 0.25s, transform 0.25s;
+  pointer-events: none;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+.explore3d .explore-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+.explore3d .explore-toast b {
+  color: var(--gold);
+}
+.explore3d .explore-toast.danger {
+  border-color: var(--red);
+}
+
+/* Virtual joystick, bottom-left (visual only). */
+.explore3d .explore-joy {
+  position: absolute;
+  left: 22px;
+  bottom: 26px;
+  width: 124px;
+  height: 124px;
+  border-radius: 50%;
+  z-index: 7;
+  touch-action: none;
+  pointer-events: none;
+  background: rgba(34, 26, 48, 0.45);
+  border: 1.5px solid rgba(212, 175, 55, 0.45);
+  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.45);
+}
+.explore3d .explore-joy-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(58, 47, 77, 0.9);
+  border: 1.5px solid rgba(212, 175, 55, 0.75);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+}
+.explore3d .explore-joy-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -22px;
+  text-align: center;
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+}
+
+/* Controls hint, bottom-right. */
+.explore3d .explore-hint {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 5;
+  max-width: 46%;
+  font-size: 0.72rem;
+  color: var(--muted);
+  text-align: right;
+  pointer-events: none;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+  line-height: 1.5;
+}
+
+/* Footer: contextual primary (Walk/Face) stretches, view toggle is small. */
+.explore-btn-row {
+  align-items: stretch;
+}
+.explore-btn-row .walk-btn {
+  flex: 1;
+  min-width: 0;
+}
+.explore-btn-row .explore-toggle {
+  flex: none;
+  width: auto;
+  min-height: 64px;
+  padding: 6px 12px;
+  font-size: 0.95rem;
+  white-space: nowrap;
+}
+
+/* Landscape / short screens: give the scene a bigger share of the
+   height so it stays walkable; the sticky footer stays pinned and the
+   rest of the adventure column scrolls inside #app. The toast moves
+   under the HUD — above the joystick it would cover the whole scene. */
+@media (max-height: 560px) {
+  #explore-slot {
+    min-height: 54dvh;
+  }
+  .explore3d .explore-toast {
+    bottom: auto;
+    top: 42px;
+    padding: 8px 10px;
+    font-size: 0.82rem;
+  }
+  .explore3d .explore-joy {
+    left: 14px;
+    bottom: 14px;
+  }
+  .explore-btn-row .explore-toggle {
+    min-height: 52px;
   }
 }

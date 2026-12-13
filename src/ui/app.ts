@@ -14,9 +14,42 @@ import {
   HERO_ART,
   MONSTER_ART,
   eventArtForLines,
+  eventKindForLines,
   locationArt,
   type ArtImage,
 } from "./art.js";
+import {
+  createExplore,
+  exploreSupported,
+  type ExploreCallbacks,
+  type ExploreHandle,
+} from "./explore3d.js";
+
+/**
+ * Test seam: domtest injects a fake explore factory (jsdom has no WebGL,
+ * so the real scene can never run there). Production passes nothing and
+ * gets the real createExplore/exploreSupported.
+ */
+export interface AppOpts {
+  exploreFactory?: (cb: ExploreCallbacks) => ExploreHandle;
+  exploreSupportedFn?: () => boolean;
+}
+
+/** Game meters per world meter walked in the 3D clearing (6.2 m/s -> ~31). */
+const EXPLORE_DISTANCE_SCALE = 5;
+/** Feed engine.walk in chunks at least this big, so pacing matches 2D taps. */
+const EXPLORE_WALK_CHUNK = 40;
+/** Checkpoint toast cadence, in total game meters. */
+const CHECKPOINT_EVERY = 100;
+const EXPLORE_MODE_KEY = "dnd-explore-mode";
+
+/** Rotating minstrel lines for cb.onNpcApproach (toast only, no journal). */
+const MINSTREL_LINES = [
+  "<b>Wandering Minstrel:</b> “Evening, traveler. Mind the stones east of here — something's been nesting.”",
+  "🎵 <b>Wandering Minstrel:</b> “Walk far enough and the clearing starts walking back. Mind your checkpoints, friend.”",
+  "🎵 <b>Wandering Minstrel:</b> “Chest, fountain, runes — the old places still hum out there. Follow the glow when it finds you.”",
+  "🎵 <b>Wandering Minstrel:</b> “Past six hundred paces? Owlbear country. I'd turn back, but then who'd hear my songs?”",
+];
 
 /** Escape user text before injecting it into innerHTML templates. */
 function esc(s: string): string {
@@ -46,16 +79,91 @@ export class App {
   /**
    * Event illustration currently replacing the adventure backdrop
    * (null = show the location art for the current distance).
+   * 2D mode only — in 3D the event prop glows in the scene instead.
    */
   private sceneArtOverride: ArtImage | null = null;
+
+  // ---- 3D exploration state ----
+  private readonly exploreFactory: (cb: ExploreCallbacks) => ExploreHandle;
+  private readonly exploreSupportedFn: () => boolean;
+  /** Which screen is up; gates explore callbacks and resume decisions. */
+  private screen: "creation" | "adventure" | "combat" = "creation";
+  /** Player's mode preference (persisted); default 3D when supported. */
+  private explorePref: "3d" | "2d" = "3d";
+  /** Mode the adventure screen actually rendered in (after fallback). */
+  private exploreMode: "3d" | "2d" = "2d";
+  /**
+   * The one ExploreHandle, kept alive across combat and 2D toggles so the
+   * player returns to the exact spot they left. Disposed on creation.
+   */
+  private explore: ExploreHandle | null = null;
+  private exploreStarted = false;
+  /** createExplore threw once — stop retrying until the next hero. */
+  private exploreFailed = false;
+  /** Cached exploreSupported() answer (null = not probed yet). */
+  private exploreSupport: boolean | null = null;
+  /** The "3D unavailable" journal note fires at most once per run. */
+  private exploreUnavailableNoted = false;
+  /** Monster rolled by engine.walk, waiting in the gold ring / Face tap. */
+  private pendingMonster: Monster | null = null;
+  /** Game meters walked in 3D but not yet fed to engine.walk. */
+  private distanceAccumulator = 0;
+  /** Highest 100m checkpoint already toasted (no retroactive toasts). */
+  private lastCheckpoint = 0;
+  private npcLineIndex = 0;
 
   // Character-creation picks (defaults mirror the Python version's option 1).
   private pickedSpecies = "Human";
   private pickedClass = "Fighter";
   private heroName = "Adventurer";
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, opts?: AppOpts) {
     this.root = root;
+    this.exploreFactory = opts?.exploreFactory ?? createExplore;
+    this.exploreSupportedFn = opts?.exploreSupportedFn ?? exploreSupported;
+    try {
+      if (localStorage.getItem(EXPLORE_MODE_KEY) === "2d") this.explorePref = "2d";
+    } catch {
+      // No storage (jsdom, private mode, blocked cookies) — default 3D.
+    }
+    // Hidden tab: stop rendering. Visible again: resume only if the 3D
+    // adventure is what's actually on screen (not combat/sheet/2D).
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        this.explore?.pause();
+      } else if (this.canResumeExplore()) {
+        this.explore?.resume();
+      }
+    });
+  }
+
+  /** True when the 3D scene is the visible adventure screen, uncovered. */
+  private canResumeExplore(): boolean {
+    return (
+      !!this.explore &&
+      this.screen === "adventure" &&
+      this.exploreMode === "3d" &&
+      !this.root.querySelector("#sheet-overlay") &&
+      !this.root.querySelector("#menu-overlay")
+    );
+  }
+
+  /** WebGL probe, cached; a throwing probe counts as unsupported. */
+  private isExploreSupported(): boolean {
+    if (this.exploreSupport === null) {
+      try {
+        this.exploreSupport = this.exploreSupportedFn();
+      } catch {
+        this.exploreSupport = false;
+      }
+    }
+    return this.exploreSupport;
+  }
+
+  private noteExploreUnavailable(): void {
+    if (this.exploreUnavailableNoted) return;
+    this.exploreUnavailableNoted = true;
+    this.journal.add("🌲 3D view unavailable on this device — using the trail view.");
   }
 
   start(): void {
@@ -72,6 +180,20 @@ export class App {
   private showCreation(): void {
     this.combat = null;
     this.engine = null;
+    this.screen = "creation";
+    // The clearing belongs to the previous hero's run: release GL and
+    // clear every pending-encounter trace. A fresh hero retries 3D even
+    // if creation failed last run (transient GL failures happen).
+    this.explore?.dispose();
+    this.explore = null;
+    this.exploreStarted = false;
+    this.exploreFailed = false;
+    this.exploreMode = "2d";
+    this.pendingMonster = null;
+    this.distanceAccumulator = 0;
+    this.lastCheckpoint = 0;
+    this.npcLineIndex = 0;
+    this.exploreUnavailableNoted = false;
     this.setMode("creation");
 
     const speciesCards = Object.entries(SPECIES_REGISTRY)
@@ -153,8 +275,18 @@ export class App {
     this.root.querySelector("#begin-btn")!.addEventListener("click", () => {
       this.player = new Character(this.heroName, this.pickedSpecies, this.pickedClass);
       this.engine = new AdventureEngine(this.player);
+      this.pendingMonster = null;
+      this.distanceAccumulator = 0;
+      this.lastCheckpoint = 0;
+      this.npcLineIndex = 0;
+      this.exploreUnavailableNoted = false;
       this.journal.clear();
-      this.journal.add("👟 Your adventure begins. Tap Walk to explore the wilds.");
+      const headingTo3d = this.explorePref === "3d" && this.isExploreSupported() && !this.exploreFailed;
+      this.journal.add(
+        headingTo3d
+          ? "👟 Your adventure begins. Walk the clearing — something finds you at the next checkpoint…"
+          : "👟 Your adventure begins. Tap Walk to explore the wilds."
+      );
       this.showAdventure();
     });
   }
@@ -185,24 +317,75 @@ export class App {
 
   // ---------------------------------------------------------------- adventure
 
-  private showAdventure(): void {
+  /**
+   * Resolve which adventure view to render. 3D needs the player's
+   * preference, WebGL support, and a scene that actually constructs —
+   * any miss falls back to the 2D trail view (with one journal note),
+   * never a dead game. Creating the handle here (once, then kept) means
+   * a GL failure is discovered on entry, not mid-walk.
+   */
+  private resolveExploreMode(): "3d" | "2d" {
+    if (!this.isExploreSupported() || this.exploreFailed) {
+      this.noteExploreUnavailable();
+      return "2d";
+    }
+    if (this.explorePref !== "3d") return "2d";
+    if (!this.explore) {
+      try {
+        this.explore = this.exploreFactory({
+          onDistance: (worldMeters) => this.onExploreDistance(worldMeters),
+          onEncounterZoneEntered: () => this.startPendingCombat(),
+          onNpcApproach: () => this.onNpcApproach(),
+        });
+        this.exploreStarted = false;
+      } catch {
+        this.explore = null;
+        this.exploreFailed = true;
+        this.noteExploreUnavailable();
+        return "2d";
+      }
+    }
+    return "3d";
+  }
+
+  /** Whether the view-toggle button should render at all. */
+  private exploreToggleAvailable(): boolean {
+    return this.isExploreSupported() && !this.exploreFailed;
+  }
+
+  private showAdventure(opts?: { keepSceneArt?: boolean }): void {
     if (!this.player || !this.engine) return;
     this.setMode("adventure");
-    this.sceneArtOverride = null;
+    this.screen = "adventure";
+    if (!opts?.keepSceneArt) this.sceneArtOverride = null;
     const player = this.player;
     const engine = this.engine;
     const heroArt = CLASS_ART[player.className];
     const scene = locationArt(engine.totalDistance);
+    this.exploreMode = this.resolveExploreMode();
+    const in3d = this.exploreMode === "3d";
+    const showToggle = this.exploreToggleAvailable();
+    // Distance walked in 2D (or before combat) must not toast checkpoints
+    // retroactively when the clearing comes back on screen.
+    this.lastCheckpoint = Math.max(
+      this.lastCheckpoint,
+      Math.floor((engine.totalDistance + this.distanceAccumulator) / CHECKPOINT_EVERY) * CHECKPOINT_EVERY
+    );
 
     this.root.innerHTML = `
-      <div class="scene-banner"><img id="scene-art" src="${scene.src}" alt="${esc(scene.alt)}" draggable="false" /></div>
+      ${in3d
+        ? `<div id="explore-slot"></div>`
+        : `<div class="scene-banner"><img id="scene-art" src="${scene.src}" alt="${esc(scene.alt)}" draggable="false" /></div>`}
       <div class="card hero-bar">
         <div class="sheet-btn-row">
           <div class="hero-name-row">
             ${heroArt ? `<img class="hero-thumb" src="${heroArt.src}" alt="${esc(heroArt.alt)}" draggable="false" />` : ""}
             <div class="hero-name">${esc(player.name)}</div>
           </div>
-          <button class="btn secondary btn-small" id="sheet-btn" aria-label="Open character sheet">🎒</button>
+          <div class="hero-btns">
+            <button class="btn secondary btn-small" id="sheet-btn" aria-label="Open character sheet">🧙 Hero</button>
+            <button class="btn secondary btn-small" id="menu-btn" aria-label="Open menu: shop and inventory">🎒 Menu</button>
+          </div>
         </div>
         <div class="hero-sub">${esc(player.speciesName)} · ${esc(player.className)} · <strong>Level ${player.level}</strong></div>
         <div class="bar-label"><span>❤️ HP</span><strong id="adv-hp-text">${player.hp}/${player.maxHp}</strong></div>
@@ -217,56 +400,199 @@ export class App {
         </div>
       </div>
 
-      <div class="card">
-        <div class="bar-label"><span>🛒 Shop</span><strong>🧪 × <span id="shop-potion-count">${player.potions}</span></strong></div>
-        <p class="hint" style="text-align:left;margin:4px 0 8px">${esc(POTION.name)} — restores 2d4+2 HP. Costs ${POTION.price}g.</p>
-        <div class="shop-row">
-          <button class="btn secondary" id="buy-potion-btn">🧪 Buy (${POTION.price}g)</button>
-          <button class="btn secondary" id="drink-potion-btn">🥤 Drink</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="bar-label"><span>📍 Next event</span><strong id="adv-prog-text"></strong></div>
-        <div class="hpbar progress"><div id="adv-prog-fill"></div></div>
-      </div>
-
       <div id="journal-slot"></div>
 
       <div class="action-footer">
-        <button class="btn walk-btn" id="walk-btn">🚶 Walk</button>
-        <p class="hint walk-hint">Each tap covers ground. At the next checkpoint, something finds you…</p>
+        ${in3d
+          ? `<div class="btn-row explore-btn-row">
+               <button class="btn walk-btn" id="face-btn" disabled>🚶 Walk the clearing…</button>
+               <button class="btn secondary btn-small explore-toggle" id="explore-toggle-btn">🗺️ 2D view</button>
+             </div>
+             <p class="hint walk-hint" id="explore-hint">🚶 Walk the clearing — something finds you…</p>`
+          : showToggle
+            ? `<div class="btn-row explore-btn-row">
+                 <button class="btn walk-btn" id="walk-btn">🚶 Walk</button>
+                 <button class="btn secondary btn-small explore-toggle" id="explore-toggle-btn">🌲 3D view</button>
+               </div>
+               <p class="hint walk-hint">Each tap covers ground — something finds you…</p>`
+            : `<button class="btn walk-btn" id="walk-btn">🚶 Walk</button>
+               <p class="hint walk-hint">Each tap covers ground — something finds you…</p>`}
       </div>
     `;
 
     this.journal.element.classList.remove("combat-log");
     this.root.querySelector("#journal-slot")!.appendChild(this.journal.element);
+    if (in3d && this.explore) {
+      // Reattach the kept-alive scene (position/state persist in the
+      // handle), reassert the ring if a monster is still pending, and
+      // run: start() the first time, resume() after combat/toggle/sheet.
+      this.root.querySelector("#explore-slot")!.appendChild(this.explore.element);
+      this.explore.setEncounterActive(!!this.pendingMonster);
+      this.syncExploreHud();
+      if (this.exploreStarted) this.explore.resume();
+      else {
+        this.explore.start();
+        this.exploreStarted = true;
+      }
+      this.updateExploreFooter();
+    }
     this.updateAdventureBars();
     this.root.querySelector("#sheet-btn")!.addEventListener("click", () => this.openSheet());
+    this.root.querySelector("#menu-btn")!.addEventListener("click", () => this.openMenu());
 
-    this.root.querySelector("#buy-potion-btn")!.addEventListener("click", () => {
-      this.journal.addMany(player.buyPotion());
-      this.updateAdventureBars();
-    });
+    const walkBtn = this.root.querySelector("#walk-btn");
+    if (walkBtn) {
+      walkBtn.addEventListener("click", () => {
+        const { lines, monster } = engine.walk(randint(40, 90));
+        // An environmental event swaps the backdrop to its illustration
+        // until the next walk; otherwise the backdrop tracks distance
+        // (forest trail, then deep forest past 600m). 2D mode only —
+        // in 3D the event prop glows in the scene instead.
+        this.sceneArtOverride = eventArtForLines(lines);
+        this.journal.addMany(lines);
+        this.updateAdventureBars();
+        if (monster) this.showCombat(monster);
+      });
+    }
 
-    // Drinking outside combat is allowed (D&D lets you quaff anytime) — it's
-    // how a solo hero tops up between fights. No monster to answer out here.
-    this.root.querySelector("#drink-potion-btn")!.addEventListener("click", () => {
-      if (player.potions <= 0 || player.hp >= player.maxHp) return;
-      this.journal.addMany(player.quaffPotion());
-      this.updateAdventureBars();
-    });
+    const faceBtn = this.root.querySelector("#face-btn");
+    if (faceBtn) faceBtn.addEventListener("click", () => this.startPendingCombat());
 
-    this.root.querySelector("#walk-btn")!.addEventListener("click", () => {
-      const { lines, monster } = engine.walk(randint(40, 90));
-      // An environmental event swaps the backdrop to its illustration
-      // until the next walk; otherwise the backdrop tracks distance
-      // (forest trail, then deep forest past 600m).
-      this.sceneArtOverride = eventArtForLines(lines);
-      this.journal.addMany(lines);
-      this.updateAdventureBars();
-      if (monster) this.showCombat(monster);
-    });
+    const toggleBtn = this.root.querySelector("#explore-toggle-btn");
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", () => {
+        this.explorePref = this.exploreMode === "3d" ? "2d" : "3d";
+        try {
+          localStorage.setItem(EXPLORE_MODE_KEY, this.explorePref);
+        } catch {
+          // Preference just won't persist; the toggle still works.
+        }
+        if (this.explorePref === "2d") this.explore?.pause();
+        // Scene state (and any pending monster) survive in the handle /
+        // App fields; showAdventure reattaches + resumes on the way back.
+        this.showAdventure({ keepSceneArt: true });
+      });
+    }
+  }
+
+  // ------------------------------------------------------- 3D exploration
+
+  /** Next 100m checkpoint ahead of the displayed (total + pending) meters. */
+  private nextCheckpoint(): number {
+    const total = (this.engine?.totalDistance ?? 0) + this.distanceAccumulator;
+    return (Math.floor(total / CHECKPOINT_EVERY) + 1) * CHECKPOINT_EVERY;
+  }
+
+  private syncExploreHud(): void {
+    if (!this.explore || !this.engine) return;
+    this.explore.setHudDistance(
+      this.engine.totalDistance + this.distanceAccumulator,
+      this.nextCheckpoint()
+    );
+  }
+
+  /** Face button + hint reflect whether a monster is pending. */
+  private updateExploreFooter(): void {
+    const faceBtn = this.root.querySelector<HTMLButtonElement>("#face-btn");
+    const hint = this.root.querySelector("#explore-hint");
+    if (faceBtn) {
+      if (this.pendingMonster) {
+        faceBtn.disabled = false;
+        faceBtn.textContent = `⚔️ Face the ${this.pendingMonster.name}`;
+      } else {
+        faceBtn.disabled = true;
+        faceBtn.textContent = "🚶 Walk the clearing…";
+      }
+    }
+    if (hint) {
+      hint.textContent = this.pendingMonster
+        ? "👹 Step into the gold ring — or tap Face!"
+        : "🚶 Walk the clearing — something finds you…";
+    }
+  }
+
+  /**
+   * Distance walked in the clearing. World meters scale x5 into game
+   * meters and feed engine.walk in 40m+ chunks, so encounter pacing
+   * matches 2D Walk taps. The "👟 Walked …" line is filtered out of the
+   * journal here (it would spam every chunk); every other line journals
+   * as usual.
+   */
+  private onExploreDistance(worldMeters: number): void {
+    if (!this.engine || !this.explore) return;
+    if (this.screen !== "adventure" || this.exploreMode !== "3d") return;
+
+    if (this.pendingMonster) {
+      // Discard accrual while a monster waits in the ring: banking it
+      // would fire the next trigger the instant combat ends, and the
+      // player is meant to face this one first. HUD/checkpoint display
+      // still refresh so the readout never looks frozen.
+      this.syncExploreHud();
+      return;
+    }
+
+    this.distanceAccumulator += worldMeters * EXPLORE_DISTANCE_SCALE;
+    if (this.distanceAccumulator >= EXPLORE_WALK_CHUNK) {
+      const meters = Math.round(this.distanceAccumulator);
+      this.distanceAccumulator = 0;
+      const { lines, monster } = this.engine.walk(meters);
+      this.journal.addMany(lines.filter((l) => !l.startsWith("👟 Walked")));
+      // Checkpoint first, so a monster/event toast from the same chunk
+      // lands on top of it instead of being overwritten by it.
+      this.toastCheckpointIfCrossed();
+      if (monster) {
+        this.pendingMonster = monster;
+        this.explore.highlightEvent(null);
+        this.explore.setEncounterActive(true);
+        this.explore.toast(
+          `👹 <b>Something stirs…</b> Step into the gold ring to face the ${esc(monster.name)}!`,
+          true
+        );
+        this.updateExploreFooter();
+      } else {
+        const kind = eventKindForLines(lines);
+        if (kind) {
+          this.explore.highlightEvent(kind);
+          const descriptive = lines.find((l) =>
+            ["📦", "⛲", "🗿"].some((mark) => l.startsWith(mark))
+          );
+          if (descriptive) this.explore.toast(esc(descriptive));
+        }
+      }
+    } else {
+      this.toastCheckpointIfCrossed();
+    }
+    this.updateAdventureBars();
+    this.syncExploreHud();
+  }
+
+  /** Toast once per 100m of total distance, flavored by depth. */
+  private toastCheckpointIfCrossed(): void {
+    if (!this.engine || !this.explore) return;
+    const total = this.engine.totalDistance + this.distanceAccumulator;
+    const crossed = Math.floor(total / CHECKPOINT_EVERY) * CHECKPOINT_EVERY;
+    if (crossed <= this.lastCheckpoint) return;
+    this.lastCheckpoint = crossed;
+    const flavor =
+      crossed < 600
+        ? "Deeper wilds (600 m) hold worse things…"
+        : "Owlbear country now. Careful.";
+    this.explore.toast(`<b>Checkpoint — ${crossed} m.</b> ${flavor}`);
+  }
+
+  /** Ring stepped into, or Face tapped: open the unchanged combat screen. */
+  private startPendingCombat(): void {
+    if (!this.pendingMonster) return;
+    if (this.screen !== "adventure" || this.exploreMode !== "3d") return;
+    this.showCombat(this.pendingMonster);
+  }
+
+  private onNpcApproach(): void {
+    if (!this.explore) return;
+    if (this.screen !== "adventure" || this.exploreMode !== "3d") return;
+    const line = MINSTREL_LINES[this.npcLineIndex % MINSTREL_LINES.length]!;
+    this.npcLineIndex++;
+    this.explore.toast(line, false, 4600);
   }
 
   private updateAdventureBars(): void {
@@ -277,24 +603,26 @@ export class App {
     const xpFill = this.root.querySelector<HTMLElement>("#adv-xp-fill");
     const gold = this.root.querySelector("#adv-gold");
     const potions = this.root.querySelector("#adv-potions");
-    const shopPotions = this.root.querySelector("#shop-potion-count");
     const dist = this.root.querySelector("#adv-dist");
-    const progText = this.root.querySelector("#adv-prog-text");
-    const progFill = this.root.querySelector<HTMLElement>("#adv-prog-fill");
     if (hpText) hpText.textContent = `${this.player.hp}/${this.player.maxHp}`;
     if (hpFill) hpFill.style.width = hpWidth(this.player.hp, this.player.maxHp);
     if (xpText) xpText.textContent = `${this.player.xp} / ${xpForLevel(this.player.level)}`;
     if (xpFill) xpFill.style.width = `${Math.min(100, (this.player.xp / xpForLevel(this.player.level)) * 100)}%`;
     if (gold) gold.textContent = `${this.player.gold}`;
     if (potions) potions.textContent = `${this.player.potions}`;
-    if (shopPotions) shopPotions.textContent = `${this.player.potions}`;
-    if (dist) dist.textContent = `${this.engine.totalDistance}`;
-    if (progText) {
-      progText.textContent = `${Math.min(this.engine.distanceSinceTrigger, this.engine.nextTriggerTarget)} / ${this.engine.nextTriggerTarget} m`;
-    }
-    if (progFill) {
-      progFill.style.width = `${Math.min(100, (this.engine.distanceSinceTrigger / this.engine.nextTriggerTarget) * 100)}%`;
-    }
+    // Distance chip includes 3D meters walked but not yet fed to the
+    // engine, so it moves smoothly between chunks. (Accumulator is
+    // always 0 for a pure-2D run: today's numbers.)
+    const shownDistance = this.engine.totalDistance + this.distanceAccumulator;
+    if (dist) dist.textContent = `${Math.floor(shownDistance)}`;
+    // Menu overlay (when open) mirrors the same state: inventory counts
+    // and HP, so buy/drink results show without closing it.
+    const menuGold = this.root.querySelector("#menu-gold");
+    const menuPotions = this.root.querySelector("#menu-potions");
+    const menuHp = this.root.querySelector("#menu-hp");
+    if (menuGold) menuGold.textContent = `${this.player.gold}`;
+    if (menuPotions) menuPotions.textContent = `${this.player.potions}`;
+    if (menuHp) menuHp.textContent = `${this.player.hp}/${this.player.maxHp}`;
     // The drink button is only useful with a potion in hand and HP missing.
     const drinkBtn = this.root.querySelector<HTMLButtonElement>("#drink-potion-btn");
     if (drinkBtn) drinkBtn.disabled = this.player.potions <= 0 || this.player.hp >= this.player.maxHp;
@@ -317,6 +645,7 @@ export class App {
    */
   private openSheet(): void {
     if (!this.player || this.root.querySelector("#sheet-overlay")) return;
+    if (this.root.querySelector("#menu-overlay")) return;
     const lines = this.player.summaryLines();
     const [title, ...rest] = lines;
     const art = CLASS_ART[this.player.className];
@@ -331,7 +660,82 @@ export class App {
       </div>
     `;
     this.root.appendChild(overlay);
-    overlay.querySelector("#sheet-back-btn")!.addEventListener("click", () => overlay.remove());
+    // The sheet covers the clearing — stop rendering behind it. (In
+    // combat the scene is already paused; pause() is idempotent.)
+    this.explore?.pause();
+    overlay.querySelector("#sheet-back-btn")!.addEventListener("click", () => {
+      overlay.remove();
+      if (this.canResumeExplore()) this.explore?.resume();
+    });
+  }
+
+  /**
+   * Menu overlay (Danny's Dec 12 playtest ask): the shop and the player's
+   * inventory on their own screen, instead of cards crowding the
+   * adventure screen and pushing the 3D scene off the top. Same pattern
+   * as the character sheet — fixed full-viewport panel, built fresh from
+   * the player on open, Back removes it and the adventure underneath is
+   * exactly as it was. Adventure-screen only, matching where the shop
+   * used to live: no mid-combat shopping (combat keeps its own potion
+   * button). Inventory lists what the hero actually carries today —
+   * gold, potions, weapon — as rows that can grow with future items.
+   */
+  private openMenu(): void {
+    if (!this.player || this.screen !== "adventure") return;
+    if (this.root.querySelector("#menu-overlay")) return;
+    if (this.root.querySelector("#sheet-overlay")) return;
+    const player = this.player;
+    const overlay = document.createElement("div");
+    overlay.id = "menu-overlay";
+    overlay.innerHTML = `
+      <div class="sheet-card menu-card">
+        <h2 class="sheet-title">🎒 Menu</h2>
+
+        <h3 class="menu-section">Inventory</h3>
+        <div class="inv-row"><span>❤️ HP</span><strong id="menu-hp">${player.hp}/${player.maxHp}</strong></div>
+        <div class="inv-row"><span>🪙 Gold</span><strong id="menu-gold">${player.gold}</strong></div>
+        <div class="inv-row"><span>🧪 ${esc(POTION.name)}</span><strong>× <span id="menu-potions">${player.potions}</span></strong></div>
+        <div class="inv-row"><span>🗡️ Weapon</span><strong>${esc(player.weapon)} (1d${player.damageDice})</strong></div>
+
+        <h3 class="menu-section">🛒 Shop</h3>
+        <p class="hint" style="text-align:left;margin:4px 0 8px">${esc(POTION.name)} — restores 2d4+2 HP. Costs ${POTION.price}g.</p>
+        <div class="shop-row">
+          <button class="btn secondary" id="buy-potion-btn">🧪 Buy (${POTION.price}g)</button>
+          <button class="btn secondary" id="drink-potion-btn">🥤 Drink</button>
+        </div>
+        <p class="hint menu-feedback" id="menu-feedback"></p>
+
+        <button class="btn" id="menu-back-btn" style="margin-top:12px">← Back</button>
+      </div>
+    `;
+    this.root.appendChild(overlay);
+    // The menu covers the clearing — stop rendering behind it, exactly
+    // like the character sheet. Back resumes where he left off.
+    this.explore?.pause();
+    this.updateAdventureBars(); // sync drink-button disabled state
+
+    const feedback = overlay.querySelector("#menu-feedback")!;
+    const showResult = (lines: string[]) => {
+      // The journal (behind the overlay) keeps the permanent record;
+      // echo the result here so buy/drink never feel unanswered.
+      this.journal.addMany(lines);
+      feedback.textContent = lines.map((l) => l.trim()).join(" ");
+      this.updateAdventureBars();
+    };
+
+    overlay.querySelector("#buy-potion-btn")!.addEventListener("click", () => {
+      showResult(player.buyPotion());
+    });
+    // Drinking outside combat is allowed (D&D lets you quaff anytime) —
+    // it's how a solo hero tops up between fights. No monster to answer.
+    overlay.querySelector("#drink-potion-btn")!.addEventListener("click", () => {
+      if (player.potions <= 0 || player.hp >= player.maxHp) return;
+      showResult(player.quaffPotion());
+    });
+    overlay.querySelector("#menu-back-btn")!.addEventListener("click", () => {
+      overlay.remove();
+      if (this.canResumeExplore()) this.explore?.resume();
+    });
   }
 
   // ------------------------------------------------------------------- combat
@@ -339,6 +743,16 @@ export class App {
   private showCombat(monster: Monster): void {
     if (!this.player) return;
     this.setMode("combat");
+    this.screen = "combat";
+    // Whatever route led here (gold ring, Face button, 2D Walk tap),
+    // the pending encounter is now the fight: clear it, hide the ring,
+    // and pause the scene. The innerHTML swap below detaches its
+    // element; the handle (and player position) survive for the return.
+    this.pendingMonster = null;
+    if (this.explore) {
+      this.explore.setEncounterActive(false);
+      this.explore.pause();
+    }
     const player = this.player;
     this.combat = new Combat(player, monster);
     this.combatBusy = false;

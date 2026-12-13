@@ -4,6 +4,9 @@
 // src/game/ never imports this.
 
 import { ART } from "./art-data.js";
+// Type-only: erased at compile time, so art.ts never pulls three.js (via
+// explore3d.ts) into the domtest bundle.
+import type { EventKind } from "./explore3d.js";
 
 export interface ArtImage {
   src: string;
@@ -59,15 +62,32 @@ export function locationArt(totalDistance: number): ArtImage {
 }
 
 /**
- * Which event illustration (if any) a walk's journal lines describe.
- * WalkResult exposes only lines + monster, and game logic stays untouched,
- * so the UI matches on each event's distinctive opening line from
- * engine.ts. If those lines are ever reworded, update the needles here.
+ * Environmental events, matched by each event's distinctive opening line
+ * from engine.ts. WalkResult exposes only lines + monster, and game logic
+ * stays untouched, so the UI matches on these needles. If those lines are
+ * ever reworded, update the needles here — this is the single source both
+ * the 2D backdrop swap and the 3D prop highlight read from.
  */
-export function eventArtForLines(lines: string[]): ArtImage | null {
+const EVENT_NEEDLES: { kind: EventKind; needle: string; artKey: string }[] = [
+  { kind: "chest", needle: "iron-bound chest", artKey: "trapped_chest" },
+  { kind: "fountain", needle: "weeping dragon", artKey: "mysterious_fountain" },
+  { kind: "runes", needle: "moss-covered obelisk", artKey: "ancient_runes" },
+];
+
+/**
+ * Which environmental event (if any) a walk's journal lines describe, as
+ * the 3D scene's prop kind — used to glow-mark the chest/fountain/runes
+ * in the clearing.
+ */
+export function eventKindForLines(lines: string[]): EventKind | null {
   const text = lines.join("\n");
-  if (text.includes("iron-bound chest")) return EVENT_ART["trapped_chest"]!;
-  if (text.includes("weeping dragon")) return EVENT_ART["mysterious_fountain"]!;
-  if (text.includes("moss-covered obelisk")) return EVENT_ART["ancient_runes"]!;
-  return null;
+  return EVENT_NEEDLES.find((e) => text.includes(e.needle))?.kind ?? null;
+}
+
+/** Which event illustration (if any) a walk's journal lines describe. */
+export function eventArtForLines(lines: string[]): ArtImage | null {
+  const kind = eventKindForLines(lines);
+  if (!kind) return null;
+  const entry = EVENT_NEEDLES.find((e) => e.kind === kind)!;
+  return EVENT_ART[entry.artKey]!;
 }

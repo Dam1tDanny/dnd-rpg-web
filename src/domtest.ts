@@ -9,6 +9,7 @@
 import { JSDOM } from "jsdom";
 import { setSeed } from "./game/rng.js";
 import { App } from "./ui/app.js";
+import type { EventKind, ExploreCallbacks, ExploreHandle } from "./ui/explore3d.js";
 
 const dom = new JSDOM(`<!doctype html><html><body><div id="app"></div></body></html>`);
 (globalThis as Record<string, unknown>)["window"] = dom.window;
@@ -70,9 +71,27 @@ const sceneImg = root.querySelector<HTMLImageElement>(".scene-banner img");
 check("scene backdrop art inlined", !!sceneImg && sceneImg.src.startsWith("data:image/webp"));
 const heroThumb = root.querySelector<HTMLImageElement>(".hero-thumb");
 check("hero thumb art inlined", !!heroThumb && heroThumb.src.startsWith("data:image/webp"));
-check("shop present", !!root.querySelector("#buy-potion-btn"));
+check("shop card gone from adventure", !root.querySelector("#buy-potion-btn"));
+check("next-event bar gone from adventure", !text().includes("Next event") && !root.querySelector("#adv-prog-fill"));
+check("menu button on adventure", !!root.querySelector("#menu-btn"));
+check("menu opens", click("#menu-btn") && !!root.querySelector("#menu-overlay"));
+check("menu shows inventory + shop", text().includes("Inventory") && text().includes("Shop") &&
+  !!root.querySelector("#menu-gold") && !!root.querySelector("#menu-potions"));
+check("menu inventory reflects state (0g, 0 potions)",
+  root.querySelector("#menu-gold")?.textContent === "0" &&
+  root.querySelector("#menu-potions")?.textContent === "0");
+check("menu shows carried weapon", text().includes("Weapon"));
+check("shop buttons live in menu", !!root.querySelector("#menu-overlay #buy-potion-btn") &&
+  !!root.querySelector("#menu-overlay #drink-potion-btn"));
+check("menu back closes it", click("#menu-back-btn") && !root.querySelector("#menu-overlay"));
+check("adventure intact after menu", !!root.querySelector("#walk-btn"));
 check("XP bar present", !!root.querySelector("#adv-xp-fill"));
 check("journal log present", !!root.querySelector(".journal"));
+// jsdom has no WebGL: exploreSupported() is false, so this whole flow is
+// the 2D fallback — no scene element, no view toggle, one journal note.
+check("2D fallback: no .explore3d element", !root.querySelector(".explore3d"));
+check("2D fallback: no 3D toggle", !root.querySelector("#explore-toggle-btn"));
+check("2D fallback: unavailable note journaled", text().includes("3D view unavailable"));
 
 /** Tap Walk until a combat starts (attack button appears). */
 async function walkToCombat(): Promise<boolean> {
@@ -209,7 +228,15 @@ check("breath weapon was used in the first fight", text().includes("Breath Weapo
 
 // ---- buy a potion ----
 const goldBefore = goldNow();
-check("buy button clickable", click("#buy-potion-btn"));
+check("menu opens for buying", click("#menu-btn") && !!root.querySelector("#menu-overlay"));
+check("menu inventory gold matches hero bar",
+  root.querySelector("#menu-gold")?.textContent === `${goldBefore}`);
+check("buy button clickable in menu", click("#buy-potion-btn"));
+check("menu inventory updates after buy (potions 1, gold -10)",
+  root.querySelector("#menu-potions")?.textContent === "1" &&
+  root.querySelector("#menu-gold")?.textContent === `${goldBefore - 10}`);
+check("menu feedback echoes the purchase", text().includes("Bought a Healing Potion"));
+check("menu back closes after buying", click("#menu-back-btn") && !root.querySelector("#menu-overlay"));
 check("potion count is 1", (root.querySelector("#adv-potions")?.textContent ?? "") === "1");
 check(`gold dropped by 10 (${goldBefore} -> ${goldNow()})`, goldNow() === goldBefore - 10);
 
@@ -223,6 +250,7 @@ if (!root.querySelector("#retry-btn")) click("#continue-btn");
 // ---- battle grid: tap your token, tap a glowing square, token moves ----
 check("reached combat for grid test", await walkToCombat());
 check("sheet button in combat", !!root.querySelector("#sheet-btn"));
+check("no menu button in combat (no mid-combat shopping)", !root.querySelector("#menu-btn"));
 check("sheet opens over combat", click("#sheet-btn") && !!root.querySelector("#sheet-overlay"));
 check("sheet back returns to combat intact", click("#sheet-back-btn") && !!root.querySelector("#attack-btn"));
 check("battle grid renders", !!root.querySelector(".battle-grid"));
@@ -259,16 +287,30 @@ check("back at adventure after flee", !!root.querySelector("#walk-btn"));
 
 // ---- grind to level 2 and check the new ability button ----
 // Play smart: stock up on potions while affordable, then top up HP.
+/** Buy one potion via the menu overlay; leaves the menu closed. */
+function buyViaMenu(): boolean {
+  if (!click("#menu-btn")) return false;
+  const ok = click("#buy-potion-btn");
+  click("#menu-back-btn");
+  return ok;
+}
+/** Drink via the menu if a potion is held and HP is missing. */
+function drinkViaMenu(): boolean {
+  if (!click("#menu-btn")) return false;
+  const drink = root.querySelector("#drink-potion-btn") as HTMLButtonElement | null;
+  let drank = false;
+  if (drink && !drink.disabled) { drink.click(); drank = true; }
+  click("#menu-back-btn");
+  return drank;
+}
 let bought = 0;
-while (goldNow() >= 10 && bought < 3) { click("#buy-potion-btn"); bought++; }
+while (goldNow() >= 10 && bought < 3) { buyViaMenu(); bought++; }
 // Best-effort top-up: if there's a potion and HP missing, drink. This is a
 // soft check — the game doesn't guarantee the hero can afford a potion.
 (() => {
   const hpText = () => root.querySelector("#adv-hp-text")?.textContent ?? "";
   const m = hpText().match(/(\d+)\/(\d+)/);
-  const drink = root.querySelector("#drink-potion-btn") as HTMLButtonElement | null;
-  if (drink && !drink.disabled) {
-    drink.click();
+  if (drinkViaMenu()) {
     const m2 = hpText().match(/(\d+)\/(\d+)/);
     check("topped up before grinding", !!m2 && (!m || +m2[1] > +m[1] || +m2[1] === +m2[2]));
   } else {
@@ -283,10 +325,9 @@ for (let i = 0; i < 8 && !leveled; i++) {
   if (root.querySelector("#retry-btn")) break;
   click("#continue-btn");
   // Heal up between grind fights if there's a potion left.
-  const drink = root.querySelector("#drink-potion-btn") as HTMLButtonElement | null;
-  if (drink && !drink.disabled) drink.click();
+  drinkViaMenu();
   // Stock a potion if we can afford one.
-  if (goldNow() >= 10) click("#buy-potion-btn");
+  if (goldNow() >= 10) buyViaMenu();
 }
 check("hero leveled up to 2", leveled);
 check("adventure screen shows Level 2", text().includes("Level 2"));
@@ -300,6 +341,164 @@ if (abilityBtn) {
   abilityBtn.click();
   await sleep(800);
   check("ability fired in combat", text().includes("Action Surge"));
+}
+
+// ---- 3D exploration integration (fake explore handle) ----
+// jsdom can't run the real scene, so inject a stub ExploreHandle that
+// records every call and captures the callbacks; the test then plays
+// the scene's part (distance chunks, ring entry, minstrel approach).
+{
+  setSeed(seed);
+  const root2 = document.createElement("div");
+  document.body.appendChild(root2);
+  const text2 = () => root2.textContent ?? "";
+  const click2 = (sel: string): boolean => {
+    const el = root2.querySelector(sel) as HTMLElement | null;
+    if (!el) return false;
+    el.click();
+    return true;
+  };
+
+  const fake = {
+    element: null as HTMLElement | null,
+    cb: null as ExploreCallbacks | null,
+    starts: 0,
+    pauses: 0,
+    resumes: 0,
+    disposes: 0,
+    encounterActive: [] as boolean[],
+    highlights: [] as (EventKind | null)[],
+    toasts: [] as { html: string; danger: boolean }[],
+    hud: [] as { meters: number; checkpoint: number }[],
+  };
+  const exploreFactory = (cb: ExploreCallbacks): ExploreHandle => {
+    fake.cb = cb;
+    const element = document.createElement("div");
+    element.className = "explore3d";
+    fake.element = element;
+    return {
+      element,
+      start: () => { fake.starts++; },
+      pause: () => { fake.pauses++; },
+      resume: () => { fake.resumes++; },
+      dispose: () => { fake.disposes++; },
+      setEncounterActive: (active) => { fake.encounterActive.push(active); },
+      highlightEvent: (kind) => { fake.highlights.push(kind); },
+      toast: (html, danger) => { fake.toasts.push({ html, danger: !!danger }); },
+      setHudDistance: (meters, checkpoint) => { fake.hud.push({ meters, checkpoint }); },
+    };
+  };
+
+  new App(root2, { exploreFactory, exploreSupportedFn: () => true }).start();
+  check("3D: creation renders", text2().includes("Location RPG"));
+  check("3D: begin button exists", click2("#begin-btn"));
+  check("3D: adventure shows .explore3d", !!root2.querySelector(".explore3d"));
+  check("3D: scene element is the handle's node", root2.querySelector(".explore3d") === fake.element);
+  check("3D: no Walk button", !root2.querySelector("#walk-btn"));
+  check("3D: 2D toggle in footer", (root2.querySelector("#explore-toggle-btn")?.textContent ?? "").includes("2D view"));
+  const faceBtn = () => root2.querySelector("#face-btn") as HTMLButtonElement | null;
+  check("3D: Face button starts disabled", !!faceBtn() && faceBtn()!.disabled);
+  check("3D: scene started once", fake.starts === 1);
+  check("3D: callbacks captured", !!fake.cb);
+
+  // Minstrel approach: toast only.
+  fake.cb!.onNpcApproach();
+  check("3D: minstrel toast", fake.toasts.some((t) => t.html.includes("Wandering Minstrel")));
+
+  // 20 world meters = 100 game meters at x5 scale: one engine.walk chunk.
+  fake.cb!.onDistance(20);
+  const distAfterChunk = parseInt(root2.querySelector("#adv-dist")?.textContent ?? "0", 10);
+  check(`3D: distance chip advanced (${distAfterChunk}m)`, distAfterChunk >= 100);
+  check("3D: HUD distance synced", fake.hud.length > 0 && fake.hud[fake.hud.length - 1]!.meters >= 100);
+  check("3D: checkpoint toast at 100m", fake.toasts.some((t) => t.html.includes("Checkpoint — 100 m")));
+  check("3D: Walked line filtered from journal", !text2().includes("👟 Walked"));
+
+  // Keep walking chunks until a monster is pending (environmental events
+  // may fire first; each trigger is 60% monster, so 40 chunks is ample).
+  let chunks = 0;
+  while (faceBtn()?.disabled && chunks < 40) {
+    fake.cb!.onDistance(20);
+    chunks++;
+  }
+  check(`3D: monster pending after ${chunks} more chunk(s)`, !!faceBtn() && !faceBtn()!.disabled);
+  check("3D: Face button names the monster", (faceBtn()?.textContent ?? "").includes("⚔️ Face the"));
+  check("3D: encounter ring activated", fake.encounterActive.includes(true));
+  check("3D: danger toast shown", fake.toasts.some((t) => t.danger && t.html.includes("Something stirs")));
+
+  // Stepping into the gold ring opens the unchanged combat screen.
+  const pausesBeforeCombat = fake.pauses;
+  fake.cb!.onEncounterZoneEntered();
+  check("3D: ring entry opens combat", !!root2.querySelector("#attack-btn"));
+  check("3D: scene paused for combat", fake.pauses > pausesBeforeCombat);
+  check("3D: ring deactivated for combat", fake.encounterActive[fake.encounterActive.length - 1] === false);
+  check("3D: scene detached during combat", !root2.querySelector(".explore3d"));
+
+  // Flee out of the fight, then Continue back to the clearing.
+  let fleeTries = 0;
+  while (!root2.querySelector("#continue-btn") && !root2.querySelector("#retry-btn") && fleeTries < 10) {
+    if (!click2("#flee-btn")) break;
+    await sleep(200);
+    fleeTries++;
+  }
+  check("3D: fled to Continue button", !!root2.querySelector("#continue-btn"));
+  const resumesBeforeReturn = fake.resumes;
+  check("3D: continue back to adventure", click2("#continue-btn"));
+  check("3D: same scene node reattached", root2.querySelector(".explore3d") === fake.element);
+  check("3D: scene resumed after combat", fake.resumes > resumesBeforeReturn);
+  check("3D: Face button disabled again", !!faceBtn() && faceBtn()!.disabled);
+
+  // Character sheet pauses the scene; Back resumes it.
+  const pausesBeforeSheet = fake.pauses;
+  check("3D: sheet opens", click2("#sheet-btn") && !!root2.querySelector("#sheet-overlay"));
+  check("3D: sheet pauses scene", fake.pauses > pausesBeforeSheet);
+  const resumesBeforeSheetBack = fake.resumes;
+  check("3D: sheet back closes it", click2("#sheet-back-btn") && !root2.querySelector("#sheet-overlay"));
+  check("3D: sheet back resumes scene", fake.resumes > resumesBeforeSheetBack);
+
+  // Menu overlay pauses the scene; Back resumes it. Shop/next-event
+  // cards stay off the 3D adventure screen.
+  check("3D: shop card gone from adventure", !root2.querySelector("#buy-potion-btn"));
+  check("3D: next-event bar gone", !text2().includes("Next event"));
+  const pausesBeforeMenu = fake.pauses;
+  check("3D: menu opens", click2("#menu-btn") && !!root2.querySelector("#menu-overlay"));
+  check("3D: menu pauses scene", fake.pauses > pausesBeforeMenu);
+  check("3D: menu shows inventory + shop", text2().includes("Inventory") &&
+    !!root2.querySelector("#menu-overlay #buy-potion-btn"));
+  const resumesBeforeMenuBack = fake.resumes;
+  check("3D: menu back closes it", click2("#menu-back-btn") && !root2.querySelector("#menu-overlay"));
+  check("3D: menu back resumes scene", fake.resumes > resumesBeforeMenuBack);
+  check("3D: scene still attached after menu", root2.querySelector(".explore3d") === fake.element);
+
+  // Toggle to 2D (Walk button returns, scene detached + paused), then
+  // back to 3D (same node reattached).
+  const pausesBeforeToggle = fake.pauses;
+  check("3D: toggle to 2D", click2("#explore-toggle-btn"));
+  check("2D after toggle: Walk button present", !!root2.querySelector("#walk-btn"));
+  check("2D after toggle: scene detached", !root2.querySelector(".explore3d"));
+  check("2D after toggle: scene paused", fake.pauses > pausesBeforeToggle);
+  check("2D after toggle: 3D toggle offered", (root2.querySelector("#explore-toggle-btn")?.textContent ?? "").includes("3D view"));
+  check("3D: toggle back to 3D", click2("#explore-toggle-btn"));
+  check("3D after toggle back: scene present", !!root2.querySelector(".explore3d"));
+  check("3D after toggle back: same scene node", root2.querySelector(".explore3d") === fake.element);
+  check("3D after toggle back: no Walk button", !root2.querySelector("#walk-btn"));
+
+  // The Face button is the other route into combat (no ring needed):
+  // walk to the next pending monster and tap it.
+  chunks = 0;
+  while (faceBtn()?.disabled && chunks < 40) {
+    fake.cb!.onDistance(20);
+    chunks++;
+  }
+  check(`3D: second monster pending after ${chunks} chunk(s)`, !!faceBtn() && !faceBtn()!.disabled);
+  check("3D: Face button opens combat", click2("#face-btn") && !!root2.querySelector("#attack-btn"));
+  fleeTries = 0;
+  while (!root2.querySelector("#continue-btn") && !root2.querySelector("#retry-btn") && fleeTries < 10) {
+    if (!click2("#flee-btn")) break;
+    await sleep(200);
+    fleeTries++;
+  }
+  check("3D: fled second fight to Continue", click2("#continue-btn") && !!root2.querySelector(".explore3d"));
+  check("3D: scene never disposed mid-run", fake.disposes === 0);
 }
 
 console.log(failed ? "\nUI TEST: FAILURES PRESENT" : "\nUI TEST: ALL GREEN");

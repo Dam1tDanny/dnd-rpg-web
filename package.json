@@ -1,8 +1,9 @@
 {
-  "description": "D&D Location RPG \u2014 web alpha (Phase 2 port of the Python prototype)",
+  "description": "D&D Location RPG — web alpha (Phase 2 port of the Python prototype)",
   "devDependencies": {
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.6.3",
+    "@types/three": "0.149.0",
     "jsdom": "^30.1.1",
     "typescript": "^5.5.4",
     "vite": "^7.0.4"
@@ -17,5 +18,8 @@
     "uitest": "tsc -p tsconfig.domtest.json && node node_modules/.cache/dnd-domtest/domtest.js"
   },
   "type": "module",
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "dependencies": {
+    "three": "0.149.0"
+  }
 }
