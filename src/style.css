@@ -92,10 +92,18 @@ h3 {
   color: var(--text);
 }
 
+/* Browsable 3-across grid (Dec 12 playtest: 2-across cards were enormous,
+   one cropped portrait filled the screen). Square class portraits show
+   in full; species are compact text tiles. Wider frames get 4 across. */
 .picker-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 8px;
+}
+@media (min-width: 480px) {
+  .picker-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
 }
 
 /* Scrollable picker boxes: on phones the 9 species / 12 classes would make
@@ -122,10 +130,6 @@ h3 {
 #app.creation-mode .name-input {
   padding: 8px 12px;
   font-size: 1rem;
-}
-/* The ability blurb is already on each class card; hide the duplicate. */
-#app.creation-mode #preview-card .hint {
-  display: none;
 }
 #app.creation-mode .picker-wrap {
   flex: 1 1 0;
@@ -224,47 +228,35 @@ h3 {
   }
 }
 
-@media (max-width: 380px) {
-  .picker-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
 .pick-card {
-  text-align: left;
+  text-align: center;
   background: var(--bg2);
   border: 2px solid var(--card-border);
   border-radius: var(--radius);
   color: var(--text);
-  padding: 10px;
+  padding: 6px;
   cursor: pointer;
   font-size: 0.9rem;
-  min-height: 56px;
 }
 
 .pick-card .pick-name {
   font-weight: 700;
+  font-size: 0.88rem;
   color: var(--text);
   display: block;
-  margin-bottom: 2px;
+  margin-bottom: 1px;
 }
 
 .pick-card .pick-sub {
   color: var(--gold);
-  font-size: 0.75rem;
-  display: block;
-  margin-bottom: 4px;
-}
-
-.pick-card .pick-desc {
-  color: var(--muted);
-  font-size: 0.78rem;
-  line-height: 1.35;
+  font-size: 0.68rem;
+  line-height: 1.3;
   display: block;
 }
 
 .pick-card.selected {
   border-color: var(--gold);
+  background: rgba(212, 175, 55, 0.1);
   box-shadow: 0 0 0 1px var(--gold), 0 0 18px rgba(212, 175, 55, 0.25);
 }
 
@@ -610,9 +602,37 @@ h3 {
   object-fit: cover;
   user-select: none;
 }
+.hero-banner {
+  position: relative;
+}
+/* The hero art is a tall portrait (moon / hooded figure / glowing
+   sword stacked vertically), so a short wide slot can only show one
+   band of it. 16/9 at object-position 40% frames the figure against
+   the forest intentionally; the title overlays the bottom scrim
+   instead of taking its own rows. (Dec 12 playtest: the old 16dvh
+   slot at 32% showed dark trees with the figure's head cut off.) */
 .hero-banner img {
-  height: 16dvh;
-  object-position: center 32%;
+  aspect-ratio: 16 / 9;
+  max-height: 26dvh;
+  object-position: center 40%;
+}
+.hero-banner-text {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 28px 12px 10px;
+  background: linear-gradient(180deg, rgba(20, 16, 29, 0), rgba(20, 16, 29, 0.88) 55%);
+  pointer-events: none;
+}
+.hero-banner-text .title {
+  text-align: left;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+}
+.hero-banner-text .subtitle {
+  text-align: left;
+  margin-top: 2px;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
 }
 .scene-banner img {
   height: 24dvh;
@@ -627,14 +647,16 @@ h3 {
   }
 }
 
+/* Class portraits are square busts: a square slot shows the whole
+   image, no crop. */
 .pick-art {
   display: block;
   width: 100%;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 1 / 1;
   object-fit: cover;
-  object-position: center 18%;
+  object-position: center;
   border-radius: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   background: var(--bg);
   user-select: none;
 }
@@ -658,6 +680,14 @@ h3 {
 .preview-stats {
   flex: 1;
   min-width: 0;
+}
+/* Species trait + class ability live here now that the picker cards
+   are compact tiles (Dec 12 playtest). */
+.preview-hint {
+  text-align: left;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  margin-top: 6px;
 }
 
 .hero-name-row {
@@ -781,6 +811,9 @@ body {
   }
   .hero-banner img {
     height: 64px;
+  }
+  .hero-banner-text {
+    padding: 14px 12px 6px;
   }
   .scene-banner img {
     height: 64px;

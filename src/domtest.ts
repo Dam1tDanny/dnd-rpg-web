@@ -55,6 +55,14 @@ check("12 class portraits inlined", pickArt.length === 12 &&
   [...pickArt].every((i) => i.src.startsWith("data:image/webp")));
 const previewArt = root.querySelector<HTMLImageElement>(".preview-art");
 check("preview portrait inlined", !!previewArt && previewArt.src.startsWith("data:image/webp"));
+// Dec 12 playtest polish: title overlays the banner; picker cards are
+// compact tiles (no description text); species trait + class ability
+// moved into the preview card.
+check("title overlays hero banner", !!root.querySelector(".hero-banner .hero-banner-text .title"));
+check("picker cards carry no description text", !root.querySelector(".pick-card .pick-desc"));
+const previewText = root.querySelector("#preview-card")?.textContent ?? "";
+check("preview shows species trait", previewText.includes("Breath Weapon"));
+check("preview shows class ability", previewText.includes("Second Wind"));
 // The Begin button must live in the sticky action footer so it stays
 // reachable at any viewport height (landscape regression, Dec 12).
 check("begin button in sticky footer", !!root.querySelector(".action-footer #begin-btn"));

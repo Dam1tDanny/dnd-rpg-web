@@ -202,7 +202,6 @@ export class App {
         <button class="pick-card ${name === this.pickedSpecies ? "selected" : ""}" data-species="${esc(name)}">
           <span class="pick-name">${esc(name)}</span>
           <span class="pick-sub">${esc(s.trait)}</span>
-          <span class="pick-desc">${esc(s.desc)}</span>
         </button>`
       )
       .join("");
@@ -215,15 +214,18 @@ export class App {
           ${art ? `<img class="pick-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />` : ""}
           <span class="pick-name">${esc(name)}</span>
           <span class="pick-sub">${esc(c.weapon)} · ${esc(c.stat.replace("_Mod", ""))}</span>
-          <span class="pick-desc">✨ ${esc(c.ability)} — ${esc(c.ability_desc)}</span>
         </button>`;
       })
       .join("");
 
     this.root.innerHTML = `
-      <div class="hero-banner"><img src="${HERO_ART.src}" alt="${esc(HERO_ART.alt)}" draggable="false" /></div>
-      <h1 class="title">🐉 D&amp;D Location RPG</h1>
-      <p class="subtitle">Web alpha — the Trinket prototype, now with buttons</p>
+      <div class="hero-banner">
+        <img src="${HERO_ART.src}" alt="${esc(HERO_ART.alt)}" draggable="false" />
+        <div class="hero-banner-text">
+          <h1 class="title">🐉 D&amp;D Location RPG</h1>
+          <p class="subtitle">Web alpha — the Trinket prototype, now with buttons</p>
+        </div>
+      </div>
 
       <div class="card">
         <label class="field-label" for="hero-name">Hero name</label>
@@ -297,6 +299,7 @@ export class App {
     if (!preview) return;
     const hero = new Character(this.heroName, this.pickedSpecies, this.pickedClass);
     const art = CLASS_ART[this.pickedClass];
+    const species = SPECIES_REGISTRY[this.pickedSpecies];
     preview.innerHTML = `
       <div class="preview-flex">
         ${art ? `<img class="preview-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />` : ""}
@@ -307,7 +310,10 @@ export class App {
             <span>🛡️ AC <strong>${hero.ac}</strong></span>
             <span>🗡️ <strong>${esc(hero.weapon)}</strong> (1d${hero.damageDice})</span>
           </div>
-          <div class="hint" style="text-align:left;margin-top:8px">
+          <div class="hint preview-hint">
+            🧬 ${esc(species.trait)} — ${esc(species.desc)}
+          </div>
+          <div class="hint preview-hint">
             ✨ ${esc(hero.classAbility)} — ${esc(hero.abilityDesc)}
           </div>
         </div>
