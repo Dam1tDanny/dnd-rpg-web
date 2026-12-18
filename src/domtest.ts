@@ -126,32 +126,21 @@ interface FightOpts {
 }
 
 /**
- * Tap-to-move through the real UI: if the Attack button is range-gated,
- * tap the hero token, then the glowing square nearest the monster.
+ * Grid-free movement through the real UI: if the Attack button is
+ * range-gated, enter move mode and step toward the monster (fallback
+ * step pad in jsdom; arena ground taps on a real phone).
  * No-ops when already in range (or when the button is merely mid-animation).
  */
 async function stepIntoRange(): Promise<void> {
   const atk = root.querySelector("#attack-btn") as HTMLButtonElement | null;
   if (!atk || !atk.disabled) return;
-  const token = root.querySelector(".gcell.player-token") as HTMLElement | null;
-  if (!token) return;
-  token.click(); // arm move mode
+  const moveBtn = root.querySelector("#move-btn") as HTMLButtonElement | null;
+  if (!moveBtn || moveBtn.disabled) return; // move spent: button was busy/range state, not steppable
+  moveBtn.click(); // enter move mode
   await sleep(60);
-  const foe = root.querySelector(".gcell.monster-token") as HTMLElement | null;
-  if (!foe) return;
-  const mx = Number(foe.dataset["x"]);
-  const my = Number(foe.dataset["y"]);
-  let best: HTMLElement | null = null;
-  let bestD = 99;
-  root.querySelectorAll<HTMLElement>(".gcell.reachable").forEach((c) => {
-    const d = Math.max(Math.abs(Number(c.dataset["x"]) - mx), Math.abs(Number(c.dataset["y"]) - my));
-    if (d < bestD) {
-      bestD = d;
-      best = c;
-    }
-  });
-  if (!best) return; // no destinations: button was busy-disabled, not range-gated
-  (best as HTMLElement).click();
+  const step = root.querySelector('[data-step="0,-1"]') as HTMLElement | null;
+  if (!step) return;
+  step.click(); // stride toward the foe
   await sleep(60);
 }
 
@@ -163,8 +152,8 @@ async function fightToEnd(opts: FightOpts = {}): Promise<void> {
   const dbg = (typeof process !== "undefined" && (process as unknown as { env?: Record<string, string> }).env?.["DOMTEST_DBG"]) === "1";
   while (rounds < 60) {
     if (root.querySelector("#continue-btn") || root.querySelector("#retry-btn")) return;
-    // The grid: melee heroes must stand next to the monster. Step into
-    // range first (free action), then fight as normal.
+    // Grid-free movement: melee heroes must close distance in the
+    // arena. Step into range first (free action), then fight as normal.
     await stepIntoRange();
     let atk = root.querySelector("#attack-btn") as HTMLButtonElement | null;
     if (!atk) return; // combat screen already gone
@@ -258,15 +247,16 @@ await fightToEnd({ usePotion: "test", useBreath: true }); // breath shortens the
 check("potion was drunk in combat", text().includes("Quaffed"));
 if (!root.querySelector("#retry-btn")) click("#continue-btn");
 
-// ---- battle grid: tap your token, tap a glowing square, token moves ----
-check("reached combat for grid test", await walkToCombat());
+// ---- grid-free movement: no battle map; move mode + step pad (fallback) ----
+check("reached combat for move test", await walkToCombat());
 check("sheet button in combat", !!root.querySelector("#sheet-btn"));
 check("no menu button in combat (no mid-combat shopping)", !root.querySelector("#menu-btn"));
 check("sheet opens over combat", click("#sheet-btn") && !!root.querySelector("#sheet-overlay"));
 check("sheet back returns to combat intact", click("#sheet-back-btn") && !!root.querySelector("#attack-btn"));
-check("battle grid renders", !!root.querySelector(".battle-grid"));
+check("grid-free: no battle grid anywhere", !root.querySelector(".battle-grid"));
+check("grid-free: no map toggle or panel", !root.querySelector("#map-toggle") && !root.querySelector("#map-panel"));
 // Combat v3: meadow arena (painted fallback in jsdom), floating HP/AC
-// labels, tap-hero wheel menu, ticker log, map toggle, fallback bar.
+// labels, tap-hero wheel menu, ticker log, fallback bar.
 check("v3 arena + fallback art", !!root.querySelector(".arena-wrap #arena-fallback"));
 check("v3 floating labels with AC chips",
   !!root.querySelector("#mon-label .ac-chip") && !!root.querySelector("#pl-label .ac-chip") &&
@@ -285,37 +275,41 @@ click('[data-wheel="bag"]');
 check("v3 wheel bag opens bag panel", !(root.querySelector<HTMLElement>("#bag-panel")?.hidden ?? true));
 check("v3 bag shows potions/gold/weapon", text().includes("Bag") && !!root.querySelector("#bag-drink-btn"));
 click("#bag-close");
-click("#hero-hint");
-click('[data-wheel="move"]');
-check("v3 wheel move opens map", !(root.querySelector<HTMLElement>("#map-panel")?.hidden ?? true));
-const mapPanel = root.querySelector<HTMLElement>("#map-panel");
-check("v3 map panel exists", !!mapPanel && !!root.querySelector("#map-toggle"));
-click("#map-close");
-check("v3 map close hides panel", !!mapPanel && mapPanel.hidden === true);
 check("v3 roll pop elements present", !!root.querySelector("#roll-pop-mon") && !!root.querySelector("#roll-pop-pl"));
 check("combat controls in sticky footer", !!root.querySelector("#combat-controls.action-footer"));
 const combatArt = root.querySelectorAll<HTMLImageElement>(".combatant-art");
 check("monster + hero combat portraits inlined", combatArt.length === 2 &&
   [...combatArt].every((i) => i.src.startsWith("data:image/webp")));
-const pTok = root.querySelector(".gcell.player-token") as HTMLElement | null;
-const mTok = root.querySelector(".gcell.monster-token") as HTMLElement | null;
-check("hero and monster tokens on the board", !!pTok && !!mTok);
-const px0 = pTok?.dataset["x"];
-const py0 = pTok?.dataset["y"];
-pTok?.click(); // arm move mode
+// Move mode via the wheel: banner + fallback step pad, hero repositions,
+// move is spent for the round, wheel hands back for move-then-attack.
+click("#hero-hint");
+click('[data-wheel="move"]');
+check("move mode banner shows", !(root.querySelector<HTMLElement>("#move-banner")?.hidden ?? true));
+check("move mode step pad shows (no-WebGL fallback)", !(root.querySelector<HTMLElement>("#move-pad")?.hidden ?? true));
+check("attack still range-gated before the move",
+  (root.querySelector("#attack-btn") as HTMLButtonElement).disabled);
+click('[data-step="0,-1"]'); // stride toward the foe
 await sleep(60);
-check("tapping your token highlights destinations", root.querySelectorAll(".gcell.reachable").length > 0);
-const dest = root.querySelector(".gcell.reachable") as HTMLElement | null;
-if (dest) dest.click();
-await sleep(60);
-const pTok2 = root.querySelector(".gcell.player-token") as HTMLElement | null;
-check(
-  "tapping a glowing square moves your token",
-  !!pTok2 && (pTok2.dataset["x"] !== px0 || pTok2.dataset["y"] !== py0)
-);
 check("move logged in journal", text().includes("slip to a new position"));
-await fleeToEnd(); // leave this fight; the flee test below starts its own
-check("left the grid-test fight", click("#continue-btn"));
+check("move mode exits after moving", (root.querySelector<HTMLElement>("#move-banner")?.hidden ?? false) === true);
+check("wheel reopens after the move (move-then-attack)",
+  !(root.querySelector<HTMLElement>("#wheel-menu")?.hidden ?? true));
+check("move spent for the round (wheel Move disabled)",
+  (root.querySelector('[data-wheel="move"]') as HTMLButtonElement).disabled);
+click("#hero-hint"); // close the wheel again
+// One stride (3 cells) can't cover the opening distance (6): hold ground
+// and let the monster close, then Attack must be live — range gating now
+// reads arena positions on the hidden model.
+check("attack still gated at distance 3",
+  (root.querySelector("#attack-btn") as HTMLButtonElement).disabled);
+click("#wait-btn");
+await sleep(800); // monster's delayed turn: it rushes in
+check("monster closed in — attack live after its move",
+  !(root.querySelector("#attack-btn") as HTMLButtonElement).disabled);
+// Finish this fight properly (breath + attacks) instead of fleeing at
+// point-blank range — a failed flee here bleeds the hero before the grind.
+await fightToEnd({ useBreath: true });
+check("left the move-test fight", click("#continue-btn"));
 
 // ---- flee a fight ----
 check("reached combat for flee test", await walkToCombat());
@@ -434,6 +428,8 @@ if (abilityBtn) {
     monster: "",
     starts: 0, disposes: 0,
     lunges: [] as string[], hurts: [] as string[], falls: [] as string[],
+    syncs: [] as { hero: { x: number; z: number }; monster: { x: number; z: number }; instant?: boolean; inMelee?: boolean }[],
+    moveModes: [] as { active: boolean; inMelee: boolean }[],
   };
   const arenaFactory = (cb: CombatArenaCallbacks, _look: unknown, monsterName: string): CombatArenaHandle => {
     arenaFake.cb = cb;
@@ -450,6 +446,10 @@ if (abilityBtn) {
       lunge: (side) => { arenaFake.lunges.push(side); },
       hurt: (side) => { arenaFake.hurts.push(side); },
       fall: (side) => { arenaFake.falls.push(side); },
+      syncPositions: (hero, monster, opts) => {
+        arenaFake.syncs.push({ hero, monster, instant: opts?.instant, inMelee: opts?.inMelee });
+      },
+      setMoveMode: (active, inMelee) => { arenaFake.moveModes.push({ active, inMelee }); },
     };
   };
 
@@ -499,11 +499,45 @@ if (abilityBtn) {
   arenaFake.cb?.onAnchors({ hero: { x: 120, y: 300 }, monster: { x: 280, y: 120 }, heroBody: { x: 120, y: 340 } });
   check("v3: anchors position hero label",
     (root2.querySelector<HTMLElement>("#pl-label")?.style.left ?? "") !== "");
+  // Grid-free arena movement: positions sync in at fight setup, and a
+  // melee hero opening out of range auto-enters move mode. Tapping the
+  // hero cancels move mode; the next tap opens the wheel.
+  check("move: initial positions synced (instant)",
+    arenaFake.syncs.length > 0 && arenaFake.syncs[0]!.instant === true);
+  check("move: melee hero auto-enters move mode",
+    arenaFake.moveModes.some((m) => m.active));
+  arenaFake.cb?.onHeroTap();
+  check("move: hero tap cancels move mode",
+    arenaFake.moveModes[arenaFake.moveModes.length - 1]!.active === false);
   // Raycast hero tap toggles the wheel; ground tap closes it.
   arenaFake.cb?.onHeroTap();
   check("v3: hero tap opens wheel", !(root2.querySelector<HTMLElement>("#wheel-menu")?.hidden ?? true));
-  arenaFake.cb?.onGroundTap();
+  arenaFake.cb?.onGroundTap({ x: 0, z: 0 });
   check("v3: ground tap closes wheel", root2.querySelector<HTMLElement>("#wheel-menu")?.hidden === true);
+
+  // Wheel Move raises the rings; a ground tap inside range glides the
+  // hero; arrival reopens the wheel for move-then-attack.
+  const heroSync0 = arenaFake.syncs[arenaFake.syncs.length - 1]!.hero;
+  arenaFake.cb?.onHeroTap();
+  click2('[data-wheel="move"]');
+  check("move: wheel Move raises arena move mode",
+    arenaFake.moveModes[arenaFake.moveModes.length - 1]!.active === true);
+  check("move: banner shows in arena mode", !(root2.querySelector<HTMLElement>("#move-banner")?.hidden ?? true));
+  check("move: no step pad with a live arena", (root2.querySelector<HTMLElement>("#move-pad")?.hidden ?? true) === true);
+  // Tap the ground two cells toward the monster from the hero's start.
+  const syncsBeforeTap = arenaFake.syncs.length;
+  arenaFake.cb?.onGroundTap({ x: heroSync0.x, z: heroSync0.z - 0.58 * 2 });
+  check("move: ground tap glides hero to a new sync target",
+    arenaFake.syncs.length > syncsBeforeTap &&
+    Math.abs(arenaFake.syncs[arenaFake.syncs.length - 1]!.hero.z - (heroSync0.z - 0.58 * 2)) < 0.01);
+  check("move: move mode rings drop after the tap",
+    arenaFake.moveModes[arenaFake.moveModes.length - 1]!.active === false);
+  arenaFake.cb?.onMoveArrived("hero");
+  check("move: glide arrival reopens the wheel",
+    !(root2.querySelector<HTMLElement>("#wheel-menu")?.hidden ?? true));
+  arenaFake.cb?.onGroundTap({ x: 0, z: 0 });
+  check("move: out-of-mode ground tap just closes the wheel",
+    root2.querySelector<HTMLElement>("#wheel-menu")?.hidden === true);
   check("3D: scene paused for combat", fake.pauses > pausesBeforeCombat);
   check("3D: ring deactivated for combat", fake.encounterActive[fake.encounterActive.length - 1] === false);
   check("3D: scene detached during combat", !root2.querySelector(".explore3d"));

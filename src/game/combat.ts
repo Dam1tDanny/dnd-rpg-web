@@ -47,7 +47,7 @@ export class Combat {
   /** True when the player fled successfully: no loot, no XP, back to trail. */
   fled = false;
 
-  /** The tactical board: your token vs the monster's token. */
+  /** The hidden tactical position model: your cell vs the monster's cell. */
   grid = new BattleGrid();
   /** One reposition per round — you can't bank movement. Reset whenever
    *  the player spends their attack/ability for the round. */
@@ -118,9 +118,10 @@ export class Combat {
   }
 
   /**
-   * Reposition the hero's token (up to PLAYER_MOVE squares). One move per
-   * round; attacking (or firing an ability/breath) refreshes it. The UI
-   * calls this from grid taps; it never spends the attack itself.
+   * Reposition the hero (up to PLAYER_MOVE squares on the hidden
+   * position model). One move per round; attacking (or firing an
+   * ability/breath) refreshes it. The UI calls this from arena ground
+   * taps (quantized to cells); it never spends the attack itself.
    */
   movePlayer(x: number, y: number): string[] {
     if (this.over) return [];
@@ -135,8 +136,9 @@ export class Combat {
   }
 
   /**
-   * Legal tap destinations for the hero token right now. Empty once the
-   * hero has repositioned this round — the UI offers no phantom moves.
+   * Legal move destinations for the hero right now (hidden cells).
+   * Empty once the hero has repositioned this round — the UI offers
+   * no phantom moves.
    */
   moveDestinations(): Pos[] {
     if (this.movedThisRound || this.over) return [];

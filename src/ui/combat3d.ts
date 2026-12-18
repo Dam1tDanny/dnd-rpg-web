@@ -19,6 +19,42 @@
 import * as THREE from "three";
 import { buildHeroAvatar, type HeroLook } from "./avatar3d.js";
 import { buildMonsterAvatar } from "./monster3d.js";
+import { GRID_W, GRID_H, type Pos } from "../game/grid.js";
+
+/* ---------- hidden-grid <-> arena-world mapping ----------
+ * Combat mechanics still run on the (now invisible) 8x8 position model
+ * in game/grid.ts: cell centers are laid out around the arena origin
+ * with a shear, so the RAID diagonal staging survives (hero lower
+ * right, monster upper left — never hidden behind the hero) while
+ * worldToGrid inverts the mapping exactly for ground taps. The player
+ * never sees a grid: they tap the ground, the tap quantizes to the
+ * nearest cell, and every range check (melee adjacency, monster chase,
+ * kiting) reads the same cells it always did.
+ * See feedback-push/grid-free-move-dec18.md. */
+export const GRID_CELL_WORLD = 0.62;
+const GRID_CELL_Z = 0.58;
+const GRID_SHEAR_X = 0.3;
+/** Move-ring radius (visual guide; taps quantize to exact cells). */
+export const MOVE_RADIUS_WORLD = 2.6;
+/** Radius of the monster's melee reach ring (covers diagonal neighbors). */
+export const MELEE_RING_RADIUS = 1.12;
+
+export function gridToWorld(p: Pos): { x: number; z: number } {
+  return {
+    x: (p.x - (GRID_W - 1) / 2) * GRID_CELL_WORLD + (p.y - (GRID_H - 1) / 2) * GRID_SHEAR_X,
+    z: (p.y - (GRID_H - 1) / 2) * GRID_CELL_Z,
+  };
+}
+
+export function worldToGrid(x: number, z: number): Pos {
+  const clamp = (v: number, max: number) => Math.max(0, Math.min(max, v));
+  const gy = clamp(Math.round(z / GRID_CELL_Z + (GRID_H - 1) / 2), GRID_H - 1);
+  const gx = clamp(
+    Math.round((x - (gy - (GRID_H - 1) / 2) * GRID_SHEAR_X) / GRID_CELL_WORLD + (GRID_W - 1) / 2),
+    GRID_W - 1,
+  );
+  return { x: gx, y: gy };
+}
 
 export interface ArenaAnchors {
   /** Screen px within the arena element, above the hero's head. */
@@ -41,19 +77,31 @@ export interface CombatArenaHandle {
   hurt(side: "hero" | "monster"): void;
   /** Death: topple over and sink slightly. */
   fall(side: "hero" | "monster"): void;
+  /**
+   * Sync combatant positions to arena-world targets (from gridToWorld).
+   * Animated: the combatant glides with a walk bob and reports arrival
+   * via onMoveArrived. `instant` teleports (fight setup). `inMelee`
+   * recolors the monster's reach ring gold when the hero is in range.
+   */
+  syncPositions(
+    hero: { x: number; z: number },
+    monster: { x: number; z: number },
+    opts?: { instant?: boolean; inMelee?: boolean },
+  ): void;
+  /** Move mode: show the hero's move-radius ring + the reach ring. */
+  setMoveMode(active: boolean, inMelee: boolean): void;
 }
 
 export interface CombatArenaCallbacks {
   /** Hero tapped in the scene (raycast, generous hit cylinder). */
   onHeroTap(): void;
-  /** Tapped anywhere that isn't the hero (close the wheel). */
-  onGroundTap(): void;
+  /** Ground tapped: arena-world point of the tap (y=0 plane). */
+  onGroundTap(point: { x: number; z: number }): void;
+  /** A glide finished: the combatant reached its synced position. */
+  onMoveArrived(side: "hero" | "monster"): void;
   /** Label/wheel anchor positions, reported every frame. */
   onAnchors(a: ArenaAnchors): void;
 }
-
-const HERO_POS = new THREE.Vector3(-1.05, 0, 0.95);
-const MONSTER_POS = new THREE.Vector3(0.85, 0, -1.6);
 
 function mat(color: number, opts?: THREE.MeshStandardMaterialParameters) {
   return new THREE.MeshStandardMaterial({
@@ -73,7 +121,12 @@ export function createCombatArena(
   cb: CombatArenaCallbacks,
   look: HeroLook,
   monsterName: string,
+  initial?: { hero: Pos; monster: Pos },
 ): CombatArenaHandle {
+  const heroStart = gridToWorld(initial?.hero ?? { x: 3, y: 6 });
+  const monsterStart = gridToWorld(initial?.monster ?? { x: 3, y: 0 });
+  const HERO_POS = new THREE.Vector3(heroStart.x, 0, heroStart.z);
+  const MONSTER_POS = new THREE.Vector3(monsterStart.x, 0, monsterStart.z);
   let disposed = false;
   let running = false;
   let rafId = 0;
@@ -326,8 +379,9 @@ export function createCombatArena(
   /* ---------- combatants ---------- */
   const hero = buildHeroAvatar(look);
   hero.group.position.copy(HERO_POS);
-  // Face the monster (avatar faces +z at rotation 0).
-  const heroYaw = Math.atan2(MONSTER_POS.x - HERO_POS.x, MONSTER_POS.z - HERO_POS.z);
+  // Face the monster (avatar faces +z at rotation 0). Yaws are mutable:
+  // combatants turn to face each other again after every glide.
+  let heroYaw = Math.atan2(MONSTER_POS.x - HERO_POS.x, MONSTER_POS.z - HERO_POS.z);
   hero.group.rotation.y = heroYaw;
   scene.add(hero.group);
 
@@ -338,7 +392,7 @@ export function createCombatArena(
   monster.group.scale.setScalar(monsterScale);
   monster.labelHeight *= monsterScale;
   monster.group.position.copy(MONSTER_POS);
-  const monsterYaw = Math.atan2(HERO_POS.x - MONSTER_POS.x, HERO_POS.z - MONSTER_POS.z);
+  let monsterYaw = Math.atan2(HERO_POS.x - MONSTER_POS.x, HERO_POS.z - MONSTER_POS.z);
   monster.group.rotation.y = monsterYaw;
   scene.add(monster.group);
 
@@ -355,6 +409,42 @@ export function createCombatArena(
   };
   const heroRing = ring(HERO_POS, 0xd4af37, 0.95);
   const monsterRing = ring(MONSTER_POS, 0xc0392b, monsterName === "Owlbear" ? 1.5 : 1.1);
+
+  /* ---------- move-mode rings (grid-free movement) ---------- */
+  // Move-radius ring around the hero: every point inside it is a legal
+  // tap destination this round. Reach ring around the monster: gold
+  // when the hero stands in melee range, ember red when not.
+  const flatRing = (rIn: number, rOut: number, color: number, opacity: number) => {
+    const m = new THREE.Mesh(
+      new THREE.RingGeometry(rIn, rOut, 48),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = 0.035;
+    m.visible = false;
+    scene.add(m);
+    return m;
+  };
+  const moveRing = flatRing(MOVE_RADIUS_WORLD - 0.055, MOVE_RADIUS_WORLD + 0.055, 0xd4af37, 0.9);
+  const moveDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(MOVE_RADIUS_WORLD, 48),
+    new THREE.MeshBasicMaterial({ color: 0xd4af37, transparent: true, opacity: 0.07, depthWrite: false }),
+  );
+  moveDisc.rotation.x = -Math.PI / 2;
+  moveDisc.position.y = 0.03;
+  moveDisc.visible = false;
+  scene.add(moveDisc);
+  const reachRing = flatRing(MELEE_RING_RADIUS - 0.05, MELEE_RING_RADIUS + 0.05, 0xc0392b, 0.55);
+  reachRing.visible = true; // the reach ring is a standing affordance
+  let moveModeOn = false;
+  let inMeleeNow = false;
+  function paintReachRing(): void {
+    const matR = reachRing.material as THREE.MeshBasicMaterial;
+    matR.color.setHex(inMeleeNow ? 0x7be495 : 0xe0563a);
+    matR.opacity = moveModeOn ? 0.95 : inMeleeNow ? 0.8 : 0.5;
+  }
+  paintReachRing();
+
 
   // Invisible fat cylinder so tapping the hero is forgiving on a phone.
   const heroHit = new THREE.Mesh(
@@ -405,9 +495,62 @@ export function createCombatArena(
   const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => resize()) : null;
   ro?.observe(root);
 
-  /* ---------- tap handling (raycast hero) ---------- */
+  /* ---------- glides (position sync) ---------- */
+  interface Glide {
+    side: "hero" | "monster";
+    from: THREE.Vector3;
+    to: THREE.Vector3;
+    t: number;
+    dur: number;
+  }
+  const glides: Glide[] = [];
+  function faceEachOther(): void {
+    heroYaw = Math.atan2(basePos.monster.x - basePos.hero.x, basePos.monster.z - basePos.hero.z);
+    monsterYaw = Math.atan2(basePos.hero.x - basePos.monster.x, basePos.hero.z - basePos.monster.z);
+  }
+  function syncPositions(
+    heroT: { x: number; z: number },
+    monsterT: { x: number; z: number },
+    opts?: { instant?: boolean; inMelee?: boolean },
+  ): void {
+    if (disposed) return;
+    if (opts && typeof opts.inMelee === "boolean") {
+      inMeleeNow = opts.inMelee;
+      paintReachRing();
+    }
+    const targets = { hero: heroT, monster: monsterT };
+    (["hero", "monster"] as const).forEach((side) => {
+      const target = new THREE.Vector3(targets[side].x, 0, targets[side].z);
+      const cur = basePos[side];
+      if (cur.distanceTo(target) < 0.001) return;
+      for (let i = glides.length - 1; i >= 0; i--) if (glides[i].side === side) glides.splice(i, 1);
+      if (opts?.instant) {
+        cur.copy(target);
+        const grp = groupOf(side);
+        grp.position.x = target.x;
+        grp.position.z = target.z;
+      } else {
+        const dist = cur.distanceTo(target);
+        glides.push({ side, from: cur.clone(), to: target, t: 0, dur: Math.min(1.25, Math.max(0.35, dist / 2.4)) });
+      }
+    });
+    faceEachOther();
+    if (!running) renderFrame(0);
+  }
+  function setMoveMode(active: boolean, inMelee: boolean): void {
+    moveModeOn = active;
+    inMeleeNow = inMelee;
+    moveRing.visible = active;
+    moveDisc.visible = active;
+    paintReachRing();
+    if (!running && !disposed) renderFrame(0);
+  }
+
+  /* ---------- tap handling (raycast hero / ground) ---------- */
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
+  const groundMathPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const groundHit = new THREE.Vector3();
   function onPointerDown(ev: PointerEvent): void {
     const rect = renderer.domElement.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
@@ -415,8 +558,13 @@ export function createCombatArena(
     ndc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(ndc, camera);
     const hits = raycaster.intersectObject(heroHit, false);
-    if (hits.length) cb.onHeroTap();
-    else cb.onGroundTap();
+    if (hits.length) {
+      cb.onHeroTap();
+      return;
+    }
+    const pt = raycaster.ray.intersectPlane(groundMathPlane, groundHit);
+    if (pt) cb.onGroundTap({ x: pt.x, z: pt.z });
+    else cb.onGroundTap({ x: 0, z: 0 });
   }
   renderer.domElement.addEventListener("pointerdown", onPointerDown);
 
@@ -455,7 +603,6 @@ export function createCombatArena(
     }
     if (!fallen.monster) {
       monster.group.position.y = Math.abs(Math.sin(t * 1.7 + 1.3)) * monster.bobAmp;
-      monster.group.rotation.y = monsterYaw + Math.sin(t * 0.9) * 0.06;
     }
     const pulse = 0.62 + Math.sin(t * 3.4) * 0.22;
     (heroRing.material as THREE.MeshBasicMaterial).opacity = fallen.hero ? 0.15 : pulse;
@@ -511,6 +658,42 @@ export function createCombatArena(
       }
     }
 
+    // Glides: walk the combatant to its synced position with a bob,
+    // then report arrival (the App reopens the wheel for move-then-attack).
+    for (let i = glides.length - 1; i >= 0; i--) {
+      const g = glides[i];
+      g.t += dt;
+      const k = Math.min(1, g.t / g.dur);
+      const ease = k * k * (3 - 2 * k);
+      basePos[g.side].lerpVectors(g.from, g.to, ease);
+      const grp = groupOf(g.side);
+      grp.position.x = basePos[g.side].x;
+      grp.position.z = basePos[g.side].z;
+      if (!fallen[g.side]) grp.position.y += Math.abs(Math.sin(k * Math.PI * 5)) * 0.07;
+      if (k >= 1) {
+        glides.splice(i, 1);
+        if (!disposed) cb.onMoveArrived(g.side);
+      }
+    }
+    faceEachOther();
+    // Turn to face the opponent (smoothly), monster keeps its sway.
+    const yawLerp = (cur: number, target: number) => {
+      let d = target - cur;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      return cur + d * Math.min(1, dt * 7 + 0.02);
+    };
+    if (!fallen.hero) hero.group.rotation.y = yawLerp(hero.group.rotation.y, heroYaw);
+    if (!fallen.monster) monster.group.rotation.y = yawLerp(monster.group.rotation.y, monsterYaw + Math.sin(t * 0.9) * 0.06);
+
+    // Rings + hero hit cylinder ride with their combatants.
+    heroHit.position.set(hero.group.position.x, 1.5, hero.group.position.z);
+    heroRing.position.set(hero.group.position.x, 0.03, hero.group.position.z);
+    moveRing.position.set(hero.group.position.x, 0.035, hero.group.position.z);
+    moveDisc.position.set(hero.group.position.x, 0.03, hero.group.position.z);
+    monsterRing.position.set(monster.group.position.x, 0.03, monster.group.position.z);
+    reachRing.position.set(monster.group.position.x, 0.035, monster.group.position.z);
+
     renderer.render(scene, camera);
     reportAnchors();
   }
@@ -564,5 +747,7 @@ export function createCombatArena(
     lunge: (side) => startAnim("lunge", side),
     hurt: (side) => startAnim("hurt", side),
     fall: (side) => startAnim("fall", side),
+    syncPositions,
+    setMoveMode,
   };
 }

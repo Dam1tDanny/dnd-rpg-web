@@ -1,8 +1,13 @@
-// The tactical battle grid: positions, movement, and the monster's chase AI.
+// The hidden tactical position model: positions, movement, and the
+// monster's chase AI.
 //
-// The combat screen renders this as an 8x8 board with two tokens — you and
-// the monster. Nothing here touches the DOM: the UI reads positions and
-// calls the move methods, and the smoke tests drive the same API.
+// Since the grid-free move pass (Dec 18, 2026) the player never sees
+// this board. Combat renders in the 3D arena; positions live here as
+// quantized cells and ui/combat3d.ts maps them to arena-world
+// coordinates (gridToWorld/worldToGrid). The UI reads positions and
+// calls the move methods (a ground tap quantizes to a cell), and the
+// smoke tests drive the same API. Every range rule below is exactly
+// what it was when the board was visible — only the presentation left.
 //
 // The rules, in one breath:
 // - You move up to 3 squares per round (tap your token, tap a glowing cell).

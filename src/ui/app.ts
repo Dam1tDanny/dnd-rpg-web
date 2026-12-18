@@ -8,7 +8,6 @@ import { Combat } from "../game/combat.js";
 import { CLASS_REGISTRY, POTION, SPECIES_REGISTRY, xpForLevel, type Monster } from "../game/registries.js";
 import { randint } from "../game/rng.js";
 import { Journal } from "./journal.js";
-import { GridMap } from "./gridmap.js";
 import {
   CLASS_ART,
   HERO_ART,
@@ -29,6 +28,8 @@ import {
 } from "./explore3d.js";
 import {
   createCombatArena,
+  gridToWorld,
+  worldToGrid,
   type ArenaAnchors,
   type CombatArenaCallbacks,
   type CombatArenaHandle,
@@ -47,6 +48,7 @@ export interface AppOpts {
     cb: CombatArenaCallbacks,
     look: HeroLook,
     monsterName: string,
+    initial?: { hero: { x: number; y: number }; monster: { x: number; y: number } },
   ) => CombatArenaHandle;
 }
 
@@ -91,8 +93,14 @@ export class App {
   private monsterStartHp = 1;
   /** HP at last bar update, to pop floating heal numbers. */
   private lastPlHp = 0;
-  /** Battle-map overlay open? (combat v2: map is a toggle, not a resident card) */
-  private mapOpen = false;
+  /**
+   * Arena move mode (grid-free movement, Dec 18): the hero's move ring
+   * is up and a ground tap repositions them. The old battle-map overlay
+   * is gone — positions live on the hidden cell model in game/grid.ts.
+   */
+  private moveMode = false;
+  /** After a successful arena move, reopen the wheel when the glide lands. */
+  private reopenWheelOnArrive = false;
   /** Combat v3: 3D arena handle for the current fight (null = art fallback). */
   private arena: CombatArenaHandle | null = null;
   private readonly arenaFactory: NonNullable<AppOpts["arenaFactory"]>;
@@ -103,8 +111,6 @@ export class App {
   /** Queued dice popups so multi-attack turns read one roll at a time. */
   private rollPopQueue: { side: "hero" | "monster"; html: string; cls: string }[] = [];
   private rollPopTimer = 0;
-  /** The tappable battle board for the current fight (null outside combat). */
-  private gridMap: GridMap | null = null;
   /**
    * Event illustration currently replacing the adventure backdrop
    * (null = show the location art for the current distance).
@@ -822,6 +828,8 @@ export class App {
     this.arena?.dispose();
     this.arena = null;
     this.wheelOpen = false;
+    this.moveMode = false;
+    this.reopenWheelOnArrive = false;
     this.arenaAnchors = null;
     this.rollPopQueue = [];
     if (this.rollPopTimer) window.clearTimeout(this.rollPopTimer);
@@ -845,7 +853,6 @@ export class App {
     const player = this.player;
     this.combat = new Combat(player, monster);
     this.combatBusy = false;
-    this.gridMap = null;
     this.monsterStartHp = Math.max(1, monster.hp);
 
     const canBreath = player.speciesName === "Dragonborn";
@@ -861,22 +868,24 @@ export class App {
     const heroImg = heroArt(player.speciesName, player.className);
 
     this.lastPlHp = player.hp;
-    this.mapOpen = false;
+    this.moveMode = false;
+    this.reopenWheelOnArrive = false;
     this.wheelOpen = false;
 
     // Combat v3 (Dec 18, Danny's vision): the fight opens in a meadow
     // arena like the clearing — hero foreground, monster facing them,
     // floating HP/AC labels overhead. Tap the hero for the radial wheel
     // (Attack / Move / Ability / Bag / Flee); attack rolls pop up big.
-    // The v2 ticker log stays under the arena, the map stays a toggle
-    // overlay, and a slim command bar remains as fallback. Without
-    // WebGL the arena is the painted monster art + hero portrait, with
-    // the same labels, wheel, and popups.
+    // Grid-free movement (Dec 18): Move puts a range ring in the arena
+    // and a ground tap walks the hero there — no battle map anywhere.
+    // The v2 ticker log stays under the arena, and a slim command bar
+    // remains as fallback (its Move button enters the same move mode;
+    // without WebGL the move mode offers a step pad instead of taps).
     // Explicit arc angles: Attack on top where the thumb expects it,
     // Move/Ability upper sides, Bag/Flee lower sides.
     const wheelSlots: { id: string; icon: string; label: string; angle: number }[] = [
       { id: "attack", icon: "⚔️", label: "Attack", angle: -90 },
-      { id: "move", icon: "🗺️", label: "Move", angle: -148 },
+      { id: "move", icon: "👟", label: "Move", angle: -148 },
       ...(hasAbility ? [{ id: "ability", icon: "✨", label: "Ability", angle: -32 }] : []),
       { id: "bag", icon: "🎒", label: "Bag", angle: hasAbility ? 168 : -32 },
       { id: "flee", icon: "🏃", label: "Flee", angle: 12 },
@@ -941,24 +950,34 @@ export class App {
 
       <div class="range-strip">
         <p class="hint" id="range-hint"></p>
-        <button class="btn secondary btn-small" id="map-toggle" aria-expanded="false">🗺️ Map</button>
       </div>
 
-      <div id="map-panel" class="map-panel" hidden>
-        <div class="bar-label map-head"><span>🗺️ Battle Map — tap your token, then a glowing square</span><button class="btn secondary btn-small" id="map-close" aria-label="Close battle map">✕</button></div>
-        <div id="grid-slot"></div>
-        <p class="hint map-help">Moving is free — it never costs your attack.</p>
+      <div id="move-banner" class="move-banner" hidden>
+        <span class="move-banner-text">👟 <b>Move mode</b> — tap a spot in the arena to walk there. Gold ring = your range; the monster's ring turns green when you'd be in melee reach.</span>
+        <button class="btn secondary btn-small" id="move-cancel">✕ Done</button>
+      </div>
+
+      <div id="move-pad" class="move-pad" hidden>
+        <div class="bar-label"><span>👟 Step (no-3D fallback)</span></div>
+        <div class="btn-row wrap">
+          <button class="btn secondary" data-step="0,-1">⬆ Toward foe</button>
+          <button class="btn secondary" data-step="-1,0">⬅ Left</button>
+          <button class="btn secondary" data-step="1,0">➡ Right</button>
+          <button class="btn secondary" data-step="0,1">⬇ Back away</button>
+        </div>
+        <p class="hint map-help">One reposition per round — moving never costs your attack.</p>
       </div>
 
       <div id="combat-controls" class="action-footer command-bar">
         ${canBreath || abilityButtons ? `<div class="btn-row wrap">${canBreath ? `<button class="btn secondary" id="breath-btn">🐉 Breath</button>` : ""}${abilityButtons}</div>` : ""}
         <div class="btn-row command-row">
           <button class="btn attack-btn" id="attack-btn">⚔️ Attack</button>
+          <button class="btn secondary" id="move-btn">👟 Move</button>
           <button class="btn secondary" id="potion-btn">🧪 (${player.potions})</button>
           <button class="btn secondary" id="wait-btn">⏳ Wait</button>
           <button class="btn secondary" id="flee-btn">🏃 Flee</button>
         </div>
-        <p class="hint combat-help">👆 Tap your hero for the action wheel. 🧪 Potion is swift. ⏳ Wait lets it come to you.</p>
+        <p class="hint combat-help">👆 Tap your hero for the action wheel. 👟 Move: tap the ground in the arena. 🧪 Potion is swift. ⏳ Wait lets it come to you.</p>
       </div>
     `;
 
@@ -967,17 +986,23 @@ export class App {
       try {
         this.arena = this.arenaFactory(
           {
-            onHeroTap: () => this.setWheelOpen(!this.wheelOpen),
-            onGroundTap: () => this.setWheelOpen(false),
+            onHeroTap: () => {
+              if (this.moveMode) this.exitMoveMode();
+              else this.setWheelOpen(!this.wheelOpen);
+            },
+            onGroundTap: (point) => this.onArenaGroundTap(point),
+            onMoveArrived: (side) => this.onArenaMoveArrived(side),
             onAnchors: (a) => this.positionArenaOverlays(a),
           },
           { species: player.speciesName, className: player.className },
           monster.name,
+          { hero: this.combat.grid.player, monster: this.combat.grid.monster },
         );
         const slot = this.root.querySelector("#arena-slot")!;
         slot.innerHTML = "";
         slot.appendChild(this.arena.element);
         this.arena.start();
+        this.syncArenaPositions(true);
       } catch {
         this.arena = null; // fallback art already in place
       }
@@ -986,8 +1011,13 @@ export class App {
     this.journal.element.classList.add("combat-log");
     this.root.querySelector("#journal-slot")!.appendChild(this.journal.element);
     this.root.querySelector("#sheet-btn")!.addEventListener("click", () => this.openSheet());
-    this.root.querySelector("#map-toggle")!.addEventListener("click", () => this.setMapOpen(!this.mapOpen));
-    this.root.querySelector("#map-close")!.addEventListener("click", () => this.setMapOpen(false));
+    this.root.querySelector("#move-cancel")!.addEventListener("click", () => this.exitMoveMode());
+    this.root.querySelectorAll<HTMLButtonElement>("[data-step]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [dx, dy] = btn.dataset["step"]!.split(",").map(Number);
+        this.onFallbackStep(dx, dy);
+      });
+    });
     this.root.querySelector("#hero-hint")!.addEventListener("click", () => this.setWheelOpen(!this.wheelOpen));
     const heroTap = this.root.querySelector("#hero-tap-btn");
     if (heroTap) heroTap.addEventListener("click", () => this.setWheelOpen(!this.wheelOpen));
@@ -998,7 +1028,7 @@ export class App {
         const action = btn.dataset["wheel"]!;
         this.setWheelOpen(false);
         if (action === "attack") this.onAttack();
-        else if (action === "move") this.setMapOpen(true);
+        else if (action === "move") this.enterMoveMode();
         else if (action === "flee") this.onFlee();
         else if (action === "bag") this.setBagOpen(true);
         else if (action === "ability") this.onWheelAbility();
@@ -1016,19 +1046,6 @@ export class App {
       btn.addEventListener("click", () => { this.setAbilityOpen(false); this.onAbility(btn.dataset["ability"]!); });
     });
 
-    // The battle board: tap your token, then a glowing square, to reposition
-    // (up to 3 squares, once per round). Moving never costs your attack.
-    const combat = this.combat;
-    this.gridMap = new GridMap(this.root.querySelector("#grid-slot")!, combat.grid, {
-      playerClass: player.className,
-      monsterName: monster.name,
-      playerHpText: () => `${player.hp}/${player.maxHp}`,
-      monsterHpText: () => `${Math.max(0, combat.monster.hp)}`,
-      onMove: (x, y) => this.onGridMove(x, y),
-      canMove: () => !this.combatBusy && !!this.combat && !this.combat.over,
-      reachable: () => (this.combat ? this.combat.moveDestinations() : []),
-    });
-
     this.journal.addMany(this.combat.start());
 
     // Monster opening turn when it wins initiative.
@@ -1043,11 +1060,13 @@ export class App {
     // Sync every button: potion-empty, breath-spent, ability-spent, and the
     // range gating (a melee hero opens out of range with Attack off).
     this.setCombatButtons(true);
-    // Melee hero opening out of range needs the map first — open it for
-    // them; it closes itself once they're in striking distance.
-    if (!this.combat.playerInRange() && !this.combat.playerRanged()) this.setMapOpen(true);
+    // Melee hero opening out of range needs to close distance first —
+    // drop straight into arena move mode; it hands the wheel back the
+    // moment the hero's glide lands.
+    if (!this.combat.playerInRange() && !this.combat.playerRanged()) this.enterMoveMode();
 
     this.root.querySelector("#attack-btn")!.addEventListener("click", () => this.onAttack());
+    this.root.querySelector("#move-btn")!.addEventListener("click", () => this.enterMoveMode());
     this.root.querySelector("#wait-btn")!.addEventListener("click", () => this.onWait());
     this.root.querySelector("#potion-btn")!.addEventListener("click", () => this.onPotion());
     this.root.querySelector("#flee-btn")!.addEventListener("click", () => this.onFlee());
@@ -1254,14 +1273,121 @@ export class App {
     next();
   }
 
-  /** Show/hide the battle-map overlay (combat v2). */
-  private setMapOpen(open: boolean): void {
-    this.mapOpen = open;
-    const panel = this.root.querySelector<HTMLElement>("#map-panel");
-    if (panel) panel.hidden = !open;
-    const toggle = this.root.querySelector("#map-toggle");
-    if (toggle) toggle.setAttribute("aria-expanded", String(open));
-    if (open) this.gridMap?.render();
+  /**
+   * Enter arena move mode (wheel Move, fallback-bar Move, or auto-entry
+   * for a melee hero opening out of range). The arena shows the hero's
+   * move-radius ring and the monster's reach ring; a ground tap walks
+   * the hero there. Without WebGL there's no ground to tap, so the
+   * step pad stands in. One reposition per round, as always.
+   */
+  private enterMoveMode(): void {
+    if (this.combatBusy || !this.combat || this.combat.over) return;
+    if (this.combat.moveDestinations().length === 0) {
+      this.journal.add("👟 You've already repositioned this round — attack!");
+      return;
+    }
+    this.moveMode = true;
+    this.setWheelOpen(false);
+    this.arena?.setMoveMode(true, this.combat.grid.adjacent());
+    const banner = this.root.querySelector<HTMLElement>("#move-banner");
+    if (banner) banner.hidden = false;
+    const pad = this.root.querySelector<HTMLElement>("#move-pad");
+    if (pad) pad.hidden = !!this.arena; // pad only when there's no arena to tap
+    const hint = this.root.querySelector<HTMLElement>("#hero-hint");
+    if (hint) hint.textContent = "👟 Tap the ground to move";
+  }
+
+  /** Leave move mode without moving (cancel button, hero tap, new turn). */
+  private exitMoveMode(): void {
+    if (!this.moveMode) return;
+    this.moveMode = false;
+    this.arena?.setMoveMode(false, !!this.combat?.grid.adjacent());
+    const banner = this.root.querySelector<HTMLElement>("#move-banner");
+    if (banner) banner.hidden = true;
+    const pad = this.root.querySelector<HTMLElement>("#move-pad");
+    if (pad) pad.hidden = true;
+    const hint = this.root.querySelector<HTMLElement>("#hero-hint");
+    if (hint) hint.textContent = "👆 Tap your hero";
+  }
+
+  /**
+   * Push the hidden cell positions into the arena (glide animation).
+   * Called after every combat action; unchanged positions are no-ops
+   * inside the arena, so this also animates the monster's chase.
+   */
+  private syncArenaPositions(instant = false): void {
+    if (!this.arena || !this.combat) return;
+    this.arena.syncPositions(
+      gridToWorld(this.combat.grid.player),
+      gridToWorld(this.combat.grid.monster),
+      { instant, inMelee: this.combat.grid.adjacent() },
+    );
+  }
+
+  /** Arena ground tap: in move mode it's a move order; else it closes the wheel. */
+  private onArenaGroundTap(point: { x: number; z: number }): void {
+    if (!this.combat || this.combat.over) return;
+    if (!this.moveMode) {
+      this.setWheelOpen(false);
+      return;
+    }
+    if (this.combatBusy) return;
+    const cell = worldToGrid(point.x, point.z);
+    this.attemptMove(cell.x, cell.y, true);
+  }
+
+  /**
+   * Shared move path for arena taps and fallback-pad steps. A legal
+   * move glides the hero (arena) and hands the wheel back on arrival —
+   * Danny's move-then-attack flow. An illegal tap keeps move mode up
+   * with the reason in the journal.
+   */
+  private attemptMove(x: number, y: number, fromArena: boolean): void {
+    if (this.combatBusy || !this.combat || this.combat.over) return;
+    const before = { ...this.combat.grid.player };
+    this.journal.addMany(this.combat.movePlayer(x, y));
+    const moved =
+      this.combat.grid.player.x !== before.x || this.combat.grid.player.y !== before.y;
+    if (!moved) {
+      if (fromArena) this.journal.add("👟 Can't get there — stay inside the gold ring.");
+      return;
+    }
+    this.exitMoveMode();
+    this.updateCombatBars(); // syncs the arena: hero glides to the new cell
+    this.setCombatButtons(true);
+    // Wheel returns when the glide lands (or right away without one).
+    if (this.arena) this.reopenWheelOnArrive = true;
+    else this.setWheelOpen(true);
+  }
+
+  /** Glide finished: hero arrival reopens the wheel for move-then-attack. */
+  private onArenaMoveArrived(side: "hero" | "monster"): void {
+    if (side !== "hero") return;
+    if (!this.reopenWheelOnArrive) return;
+    this.reopenWheelOnArrive = false;
+    if (this.combatBusy || !this.combat || this.combat.over) return;
+    this.setWheelOpen(true);
+  }
+
+  /**
+   * No-WebGL fallback step: stride up to a full move in one direction,
+   * picking the farthest legal destination along it (stopping next to
+   * the monster, never on it — moveDestinations already excludes it).
+   */
+  private onFallbackStep(dx: number, dy: number): void {
+    if (!this.combat || !this.moveMode) return;
+    const dests = this.combat.moveDestinations();
+    const p = this.combat.grid.player;
+    const along = dests
+      .filter((c) => Math.sign(c.x - p.x) === dx && Math.sign(c.y - p.y) === dy &&
+        (dx === 0 || c.y === p.y) && (dy === 0 || c.x === p.x))
+      .sort((a, b) =>
+        (Math.abs(b.x - p.x) + Math.abs(b.y - p.y)) - (Math.abs(a.x - p.x) + Math.abs(a.y - p.y)));
+    if (along.length === 0) {
+      this.journal.add("👟 Can't step that way.");
+      return;
+    }
+    this.attemptMove(along[0].x, along[0].y, false);
   }
 
   /** Floating heal number over the hero label. */
@@ -1282,11 +1408,14 @@ export class App {
   }
 
   private setCombatButtons(enabled: boolean): void {
-    const ids = ["#attack-btn", "#wait-btn", "#potion-btn", "#flee-btn", "#breath-btn"];
+    const ids = ["#attack-btn", "#wait-btn", "#potion-btn", "#flee-btn", "#breath-btn", "#move-btn"];
     for (const id of ids) {
       const btn = this.root.querySelector<HTMLButtonElement>(id);
       if (btn) btn.disabled = !enabled;
     }
+    // Move dies once this round's reposition is spent.
+    const moveBtn = this.root.querySelector<HTMLButtonElement>("#move-btn");
+    if (moveBtn && this.combat && this.combat.moveDestinations().length === 0) moveBtn.disabled = true;
     // Potion button is also dead when the pack is empty.
     const potionBtn = this.root.querySelector<HTMLButtonElement>("#potion-btn");
     if (potionBtn && this.player && this.player.potions <= 0) potionBtn.disabled = true;
@@ -1312,6 +1441,7 @@ export class App {
       flee: enabled,
     };
     if (this.combat && !this.combat.playerInRange()) wheelState["attack"] = false;
+    if (this.combat && this.combat.moveDestinations().length === 0) wheelState["move"] = false;
     if (this.player && this.combat) {
       const breathReady = this.player.speciesName === "Dragonborn" && !this.player.breathWeaponUsed;
       if (!breathReady && this.player.availableAbilities().length === 0) wheelState["ability"] = false;
@@ -1344,6 +1474,7 @@ export class App {
 
   private onAttack(): void {
     if (this.combatBusy || !this.combat || this.combat.over) return;
+    this.exitMoveMode();
     this.setWheelOpen(false);
     this.combatBusy = true;
     this.setCombatButtons(false);
@@ -1367,6 +1498,7 @@ export class App {
    */
   private onWait(): void {
     if (this.combatBusy || !this.combat || this.combat.over) return;
+    this.exitMoveMode();
     this.setWheelOpen(false);
     this.combatBusy = true;
     this.setCombatButtons(false);
@@ -1378,6 +1510,7 @@ export class App {
 
   private onBreath(): void {
     if (this.combatBusy || !this.combat || this.combat.over) return;
+    this.exitMoveMode();
     this.combatBusy = true;
     this.setCombatButtons(false);
 
@@ -1404,24 +1537,10 @@ export class App {
     this.setCombatButtons(true);
   }
 
-  /** A grid tap: reposition the hero token. Free action — no monster answer. */
-  private onGridMove(x: number, y: number): boolean {
-    if (this.combatBusy || !this.combat || this.combat.over) return false;
-    const before = { ...this.combat.grid.player };
-    this.journal.addMany(this.combat.movePlayer(x, y));
-    const moved =
-      this.combat.grid.player.x !== before.x || this.combat.grid.player.y !== before.y;
-    this.updateCombatBars();
-    // A move can bring the monster into range — re-sync the buttons, and
-    // fold the map away so the fight (and the text) gets the screen back.
-    this.setCombatButtons(true);
-    if (moved && this.combat.playerInRange()) this.setMapOpen(false);
-    return moved;
-  }
-
   /** Flee: success ends the fight with no loot/XP; failure already hurt. */
   private onFlee(): void {
     if (this.combatBusy || !this.combat || this.combat.over) return;
+    this.exitMoveMode();
     this.combatBusy = true;
     this.setCombatButtons(false);
 
@@ -1441,6 +1560,7 @@ export class App {
   /** Fire a level-2 class ability, then the monster answers as usual. */
   private onAbility(id: string): void {
     if (this.combatBusy || !this.combat || this.combat.over) return;
+    this.exitMoveMode();
     this.combatBusy = true;
     this.setCombatButtons(false);
 
@@ -1496,24 +1616,25 @@ export class App {
     this.lastPlHp = this.player.hp;
     this.syncBag();
 
-    // The board re-renders after every action so the tokens (and their HP
-    // labels) track the fight, including the monster's chase movement.
-    this.gridMap?.render();
+    // Positions sync into the arena after every action: the hero's
+    // move glides, and so does the monster's chase on its turn.
+    this.syncArenaPositions();
     const hint = this.root.querySelector("#range-hint");
     if (hint && this.combat) {
       if (!this.combat.playerInRange()) {
-        hint.textContent = "📍 Too far to strike — open 🗺️ Map and move in, or ⏳ Wait.";
+        hint.textContent = "📍 Too far to strike — 👟 Move in the arena, or ⏳ Wait.";
       } else if (this.combat.playerRanged()) {
-        hint.textContent = "🏹 Ranged attacker — you strike from anywhere on the map.";
+        hint.textContent = "🏹 Ranged attacker — you strike from anywhere.";
       } else {
-        hint.textContent = "⚔️ In melee range — attack, or 🗺️ Map to reposition.";
+        hint.textContent = "⚔️ In melee range — attack, or 👟 Move to reposition.";
       }
     }
   }
 
   private finishCombat(): void {
     if (!this.combat || !this.player) return;
-    this.setMapOpen(false);
+    this.exitMoveMode();
+    this.reopenWheelOnArrive = false;
     this.setWheelOpen(false);
     this.setBagOpen(false);
     this.setAbilityOpen(false);

@@ -145,7 +145,7 @@ const fleeRate = fled / FLEE_N;
 console.log(`Human Rogue flee vs Goblin Scout: ${(fleeRate * 100).toFixed(1)}% fled (expected ~45%), ${fleeDeaths} died on failed attempts`);
 check("Flee rate near the 45% formula (35-55%)", fleeRate > 0.35 && fleeRate < 0.55);
 
-console.log("--- battle grid ---");
+console.log("--- hidden position model (ex-grid) ---");
 {
   const g = new BattleGrid();
   check("fight opens at distance 6", g.distance() === 6);
@@ -192,7 +192,7 @@ console.log("--- battle grid ---");
   const closed = g.moveMonster();
   check("kiting hero denies the turn-1 attack", closed && !g.adjacent());
 }
-console.log("--- grid x combat integration ---");
+console.log("--- position model x combat integration ---");
 {
   setSeed(11);
   const p = new Character("T", "Human", "Fighter"); // Greatsword: melee
