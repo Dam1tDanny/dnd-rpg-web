@@ -18,6 +18,7 @@ Tip: turn on Do Not Disturb first so no notification banner photobombs a shot.
 ## The five shots, in upload order
 
 ### 1. Combat grid, mid-fight (THE money shot — upload first)
+- (Updated Dec 12 evening for the 3D + menu build: cover art, portrait embed, and the new build are already live — screenshots, description, and tags are what's left.)
 - Play until a monster ambushes you. Tap your token so the **glowing
   reachable squares** show, ideally with the monster token also visible
   and some journal text showing a hit ("⚔️ You strike…").
@@ -30,10 +31,12 @@ Tip: turn on Do Not Disturb first so no notification banner photobombs a shot.
   species/class cards AND the live HP/AC preview are all in frame.
 - Why: "9 species × 12 classes" is the hook; show the build-your-hero moment.
 
-### 3. Adventure screen after a few walks
-- Walk 3–4 times so the journal has real entries (distance, an event or
-  loot), hero bar showing HP/XP/gold/potions, Walk button visible.
-- Why: shows the exploration loop and that there's a game between fights.
+### 3. Thornwood Clearing in 3D (the new exploration)
+- Walk a bit so distance/checkpoint text shows, ideally with the gold
+  encounter ring or a lit event prop (chest, fountain, runes) in frame
+  and the hero bar visible.
+- Why: this is the shot that proves it's not a text game anymore —
+  3D exploration is the headline of this build.
 
 ### 4. Level-up or victory moment
 - Win a fight (or hit level 2) and capture the victory/level-up journal
@@ -42,11 +45,11 @@ Tip: turn on Do Not Disturb first so no notification banner photobombs a shot.
   better than the fanfare itself.
 - Why: progression is the reason to keep playing; prove it exists.
 
-### 5. Character sheet overlay
-- Tap the 🎒 button on the adventure screen; capture the HERO PROFILE
-  sheet.
-- Why: D&D players love a character sheet. It signals "real RPG," not a
-  clicker.
+### 5. Menu screen — inventory + shop
+- Tap **🎒 Menu** in the hero bar; capture inventory (HP, gold, potions,
+  weapon) with the shop below it.
+- Why: D&D players love a character sheet and a shop. It signals
+  "real RPG," not a clicker.
 
 ## Cover image
 
@@ -61,6 +64,6 @@ Tip: turn on Do Not Disturb first so no notification banner photobombs a shot.
 
 itch.io pages can embed a YouTube/Vimeo trailer, and Reddit/Discord posts
 do far better with motion. Samsung screen recorder: swipe down twice →
-**Screen recorder** → record one full fight (walk → ambush → move →
+**Screen recorder** → record one full loop (walk the clearing → step into the ring → move →
 attack → victory). Even unedited, that clip outperforms any screenshot
 in a share post. Do this once, reuse everywhere.

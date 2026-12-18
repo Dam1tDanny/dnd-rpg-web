@@ -13,6 +13,8 @@ export interface WalkResult {
   lines: string[];
   /** Non-null when a monster ambushed the party — the UI should open combat. */
   monster: Monster | null;
+  /** True when walk-event damage dropped the hero to 0 HP — run over. */
+  playerDied: boolean;
 }
 
 export class AdventureEngine {
@@ -30,6 +32,9 @@ export class AdventureEngine {
 
   walk(meters: number): WalkResult {
     const lines: string[] = [];
+    // A dead hero doesn't walk: once event damage ends the run, further
+    // walk chunks (e.g. 3D distance still draining) are no-ops.
+    if (this.player.dead) return { lines, monster: null, playerDied: true };
     this.totalDistance += meters;
     this.distanceSinceTrigger += meters;
     lines.push(`👟 Walked ${meters}m. (Total: ${this.totalDistance}m)`);
@@ -40,7 +45,14 @@ export class AdventureEngine {
       lines.push(...result.lines);
       monster = result.monster;
     }
-    return { lines, monster };
+    // Environmental-event damage can kill outside combat; surface it the
+    // same way combat death does so the UI ends the run.
+    const playerDied = this.player.dead;
+    if (playerDied) {
+      monster = null;
+      lines.push("💀 DEFEAT... The wilds claim you where you fall.");
+    }
+    return { lines, monster, playerDied };
   }
 
   private evaluateLocationNode(): { lines: string[]; monster: Monster | null } {

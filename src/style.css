@@ -352,6 +352,12 @@ h3 {
   font-family: Georgia, serif;
   font-size: 1.15rem;
   color: var(--gold);
+  /* Long names shrink with an ellipsis instead of hard-clipping
+     mid-letter against the Hero/Menu buttons. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hero-bar .hero-sub {
@@ -911,6 +917,12 @@ body {
   color: var(--gold);
   font-size: 1rem;
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+  /* "Distance: 1649 m" stays on one line at phone width. */
+  white-space: nowrap;
+  flex: none;
+}
+.explore3d .explore-cp {
+  white-space: nowrap;
 }
 .explore3d .explore-cp,
 .explore3d .explore-fps {

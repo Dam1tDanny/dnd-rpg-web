@@ -32,7 +32,7 @@ Play it free in your browser (no download, no sign-up, made for phones):
 https://dam1tdanny.itch.io/dndrpgweb
 
 I'm the solo developer. I built this D&D-inspired RPG on my phone —
-character creation with 9 species and 12 classes, a walk-to-explore loop,
+character creation with 9 species and 12 classes, 3D exploration of Thornwood Clearing,
 and turn-based combat on an 8×8 tactical grid where positioning and range
 actually matter (melee heroes have to close in, archers don't). Potions
 are a swift action like the 2024 rules, every class gets a new ability at
@@ -40,7 +40,7 @@ level 2, and the deeper you walk, the worse the monsters get. One
 playtester binged it to level 20; almost nobody else has seen it.
 
 It's an honest alpha: one biome, no save system yet (a run is 5–15
-minutes, finish in one sitting), graphics are simple. Code was written
+minutes, finish in one sitting). Code was written
 with AI assistance; design and balance are mine — I ran 300-fight sims to
 tune it, and now I need humans to tell me if the numbers *feel* right.
 
@@ -78,12 +78,12 @@ cross-post the same text to five servers in one day.
 🐉 **D&D Location RPG** — free browser alpha, looking for playtesters
 https://dam1tdanny.itch.io/dndrpgweb
 
-Solo dev here. Build a hero (9 species × 12 classes), walk the wilds,
+Solo dev here. Build a hero (9 species × 12 classes), explore a 3D clearing,
 fight turn-based battles on an 8×8 tactical grid — positioning and range
 matter, potions are a swift action, every class unlocks an ability at
 level 2. Plays in your phone browser, 5–15 min a run, no download.
 
-Honest alpha: one biome, no saves yet, simple graphics. Code is
+Honest alpha: one biome, no saves yet. Code is
 AI-assisted, design/balance mine (300-fight sims). One tester hit level
 20; I need more eyes.
 
@@ -110,7 +110,7 @@ Fellow D&D nerds — I made a little game and I need playtesters. 🎲
 https://dam1tdanny.itch.io/dndrpgweb
 
 You build a hero from 9 species and 12 classes — Dragonborn Sorcerer,
-Halfling Bard, Half-Orc Monk, go nuts — then walk into the wilds and
+Halfling Bard, Half-Orc Monk, go nuts — then explore Thornwood Clearing in 3D and
 fight goblins, dire wolves, and (if you go deep enough) owlbears on a
 tactical grid. Initiative, crits, Sneak Attack, Divine Smite, Breath
 Weapon, potions you can chug without losing your attack… I tried to make

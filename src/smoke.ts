@@ -377,4 +377,44 @@ check("60 walks ran without crashing", !crashed);
 check("encounters actually triggered", encounters > 0);
 check("environmental events actually triggered", events > 0);
 
+// --- Death by walk-event damage (Dec 17 playtest: HP hit -11/8 and the
+// hero kept walking). Overkill floors at 0, Half-Orc endurance still
+// saves once, and the engine reports the death + refuses further walks.
+{
+  const monk = new Character("Doomed", "Dragonborn", "Monk");
+  monk.hp = 3;
+  monk.takeDamage(6); // spring needle overkill
+  check("overkill damage floors HP at 0 (never negative)", monk.hp === 0 && monk.dead);
+
+  const orc = new Character("Stubborn", "Half-Orc", "Fighter");
+  orc.hp = 2;
+  orc.takeDamage(9);
+  check("Half-Orc Relentless Endurance still drops to 1 HP", orc.hp === 1 && !orc.dead);
+  orc.takeDamage(9);
+  check("second lethal hit kills the Half-Orc at 0 HP", orc.hp === 0 && orc.dead);
+
+  // A 1-HP hero walking into events eventually dies to one, and the
+  // engine surfaces playerDied instead of walking on.
+  let diedByEvent = false;
+  for (let seed = 0; seed < 40 && !diedByEvent; seed++) {
+    setSeed(777000 + seed);
+    const frail = new Character("Frail", "Dragonborn", "Monk");
+    frail.hp = 1;
+    const eng = new AdventureEngine(frail);
+    for (let i = 0; i < 60; i++) {
+      const r = eng.walk(80);
+      if (r.playerDied) {
+        diedByEvent = frail.hp === 0 && r.monster === null;
+        const distAtDeath = eng.totalDistance;
+        const after = eng.walk(80);
+        check("dead hero cannot keep walking", after.playerDied && eng.totalDistance === distAtDeath);
+        break;
+      }
+      frail.hp = Math.min(frail.hp, 1); // stay frail; fountain heals would mask it
+      if (frail.hp > 1) frail.hp = 1;
+    }
+  }
+  check("walk-event damage at low HP kills and ends the run", diedByEvent);
+}
+
 console.log(process.exitCode ? "\nSMOKE TEST: FAILURES PRESENT" : "\nSMOKE TEST: ALL GREEN");

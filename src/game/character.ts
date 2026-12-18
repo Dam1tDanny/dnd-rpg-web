@@ -259,9 +259,18 @@ export class Character {
         this.hp = 1;
         this.relentlessEnduranceUsed = true;
         lines.push("  💪 [Half-Orc Relentless Endurance] Refusing to fall! Dropped to 1 HP instead of unconsciousness!");
+      } else {
+        // Floor at 0: overkill damage must never show negative HP, and
+        // hp === 0 is the one death signal every caller checks.
+        this.hp = 0;
       }
     }
     return lines;
+  }
+
+  /** True once damage has dropped the hero to 0 HP. */
+  get dead(): boolean {
+    return this.hp <= 0;
   }
 
   /** Multi-line hero summary for the character panel / creation preview. */

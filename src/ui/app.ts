@@ -449,7 +449,7 @@ export class App {
     const walkBtn = this.root.querySelector("#walk-btn");
     if (walkBtn) {
       walkBtn.addEventListener("click", () => {
-        const { lines, monster } = engine.walk(randint(40, 90));
+        const { lines, monster, playerDied } = engine.walk(randint(40, 90));
         // An environmental event swaps the backdrop to its illustration
         // until the next walk; otherwise the backdrop tracks distance
         // (forest trail, then deep forest past 600m). 2D mode only —
@@ -457,7 +457,8 @@ export class App {
         this.sceneArtOverride = eventArtForLines(lines);
         this.journal.addMany(lines);
         this.updateAdventureBars();
-        if (monster) this.showCombat(monster);
+        if (playerDied) this.showAdventureDefeat();
+        else if (monster) this.showCombat(monster);
       });
     }
 
@@ -541,12 +542,16 @@ export class App {
     if (this.distanceAccumulator >= EXPLORE_WALK_CHUNK) {
       const meters = Math.round(this.distanceAccumulator);
       this.distanceAccumulator = 0;
-      const { lines, monster } = this.engine.walk(meters);
+      const { lines, monster, playerDied } = this.engine.walk(meters);
       this.journal.addMany(lines.filter((l) => !l.startsWith("👟 Walked")));
       // Checkpoint first, so a monster/event toast from the same chunk
       // lands on top of it instead of being overwritten by it.
       this.toastCheckpointIfCrossed();
-      if (monster) {
+      if (playerDied) {
+        this.pendingMonster = null;
+        this.explore.setEncounterActive(false);
+        this.showAdventureDefeat();
+      } else if (monster) {
         this.pendingMonster = monster;
         this.explore.highlightEvent(null);
         this.explore.setEncounterActive(true);
@@ -639,6 +644,26 @@ export class App {
       if (sceneImg.getAttribute("src") !== scene.src) sceneImg.src = scene.src;
       sceneImg.alt = scene.alt;
     }
+  }
+
+  /**
+   * Walk-event damage killed the hero outside combat: same game-over
+   * beat as combat defeat. Freeze the clearing, swap the footer for the
+   * defeat panel, and offer a fresh hero. Journal already holds the
+   * event + DEFEAT lines.
+   */
+  private showAdventureDefeat(): void {
+    this.explore?.pause();
+    this.updateAdventureBars();
+    const footer = this.root.querySelector(".action-footer");
+    if (!footer) return;
+    footer.innerHTML = `
+      <div class="combat-over">
+        <h2 class="defeat-title">💀 Your adventure ends here.</h2>
+        <p class="hint">The wilds claim another hero.</p>
+        <button class="btn" id="retry-btn" style="margin-top:12px">🗡️ Create a New Hero</button>
+      </div>`;
+    footer.querySelector("#retry-btn")!.addEventListener("click", () => this.showCreation());
   }
 
   /**
