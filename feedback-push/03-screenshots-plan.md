@@ -67,3 +67,7 @@ do far better with motion. Samsung screen recorder: swipe down twice →
 **Screen recorder** → record one full loop (walk the clearing → step into the ring → move →
 attack → victory). Even unedited, that clip outperforms any screenshot
 in a share post. Do this once, reuse everywhere.
+
+## Dec 17, 2026 update
+- Danny grabbed the screenshots: creation, 3D clearing, hero profile, menu/shop, combat vs Goblin Scout, victory/loot. Set in `~/workspace/dnd-rpg-web/screenshots/` (01–06).
+- Danny feedback while shooting combat: "Text gets lost on the combat screen." Not fixed yet — combat-screen text readability pass still owed.

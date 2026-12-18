@@ -404,21 +404,51 @@ h3 {
   height: 38dvh;
   min-height: 220px;
   overflow-y: auto;
-  font-size: 0.88rem;
-  line-height: 1.5;
+  font-size: 0.95rem;
+  line-height: 1.55;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .journal.combat-log {
   height: 30dvh;
   min-height: 180px;
+  font-size: 1rem;
 }
 
 .journal-line {
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Key numbers pop out of the log text (combat readability pass). */
+.journal-line .num-dmg {
+  color: #ff9d8a;
+  font-weight: 800;
+}
+.journal-line .num-heal {
+  color: #8fd6a4;
+  font-weight: 800;
+}
+.journal-line .num-loot {
+  color: var(--gold);
+  font-weight: 800;
+}
+.journal-line .num-xp {
+  color: #b9a7ff;
+  font-weight: 800;
+}
+.journal-line .num-hp {
+  color: #ffd9d2;
+  font-weight: 700;
+}
+/* Newest line brightest; older lines settle back. */
+.journal.combat-log .journal-line {
+  color: #c9bfa8;
+}
+.journal.combat-log .journal-line:last-child {
+  color: var(--text);
 }
 
 /* ---------- character sheet overlay ---------- */
@@ -514,6 +544,24 @@ h3 {
   color: var(--muted);
   font-size: 0.85rem;
   text-align: center;
+}
+
+/* Combat hints: readable at arm's length, not fine print. */
+#range-hint {
+  color: var(--text);
+  font-size: 0.98rem;
+  font-weight: 600;
+  line-height: 1.4;
+  background: rgba(212, 175, 55, 0.08);
+  border-left: 3px solid var(--gold);
+  border-radius: 0 8px 8px 0;
+  padding: 6px 10px;
+}
+.combat-help {
+  color: #c9bfa8;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  margin: 8px 0 0;
 }
 
 /* ---------- battle grid ---------- */

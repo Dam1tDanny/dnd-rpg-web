@@ -841,7 +841,7 @@ export class App {
           <button class="btn secondary" id="flee-btn">🏃 Flee</button>
         </div>
         ${canBreath || abilityButtons ? `<div class="btn-row wrap">${canBreath ? `<button class="btn secondary" id="breath-btn">🐉 Breath</button>` : ""}${abilityButtons}</div>` : ""}
-        <p class="hint">${canBreath ? "Breath Weapon: 2d6 elemental burst, once per fight. " : ""}Potions are swift — drink and still attack. Waiting holds your ground and lets the enemy come to you. Fleeing and abilities take your turn.</p>
+        <p class="hint combat-help">${canBreath ? "🐉 Breath: 2d6, once per fight. " : ""}🧪 Potion is swift — drink + attack. ⏳ Wait lets it come to you. 🏃 Flee/abilities use your turn.</p>
       </div>
     `;
 
