@@ -1044,6 +1044,11 @@ body {
   background: var(--bg2);
   user-select: none;
 }
+.class-chip.sm { width: 20px; height: 20px; right: -4px; bottom: -4px; border-width: 1.5px; }
+.class-chip.lg { width: 52px; height: 52px; right: 10px; bottom: 16px; border-width: 3px; }
+.sheet-art-wrap { display: block; }
+/* In the combat floating label the chip sits inline in the flex row. */
+.float-top .class-chip { position: static; flex: none; width: 22px; height: 22px; border-width: 1.5px; }
 
 /* ---------- combat layout v2 (Dec 18 2026) ----------
    Danny: text box too small, screen crowded; RAID/FF-style staging.

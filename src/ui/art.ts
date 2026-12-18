@@ -39,13 +39,20 @@ export const CLASS_ART: Record<string, ArtImage> = {
 /**
  * Species portraits, keyed by SPECIES_REGISTRY name. Species-first
  * (Dec 18, 2026): the hero's face is their species, class is the badge.
- * Half-Orc / Dragonborn / Dwarf first (most played); the rest fall back
- * to the class portrait until their art lands.
+ * Half-Orc / Dragonborn / Dwarf landed first (most played); Human, Elf,
+ * Halfling, Tiefling, Gnome and Aasimar completed the set later Dec 18,
+ * so every species now has its own portrait.
  */
 export const SPECIES_ART: Record<string, ArtImage> = {
-  "Half-Orc": img("species-half-orc", "Half-Orc portrait"),
-  Dragonborn: img("species-dragonborn", "Dragonborn portrait"),
+  Human: img("species-human", "Human portrait"),
+  Elf: img("species-elf", "Elf portrait"),
   Dwarf: img("species-dwarf", "Dwarf portrait"),
+  Halfling: img("species-halfling", "Halfling portrait"),
+  Dragonborn: img("species-dragonborn", "Dragonborn portrait"),
+  Tiefling: img("species-tiefling", "Tiefling portrait"),
+  Gnome: img("species-gnome", "Gnome portrait"),
+  "Half-Orc": img("species-half-orc", "Half-Orc portrait"),
+  Aasimar: img("species-aasimar", "Aasimar portrait"),
 };
 
 /** Hero portrait: species art when it exists, else the class portrait. */

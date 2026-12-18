@@ -22,9 +22,9 @@ const combos = [
   ["Halfling", "Bard"],
   ["Gnome", "Wizard"],
   ["Aasimar", "Paladin"],
-  ["Half-Orc", "Wizard"],
-  ["Dragonborn", "Sorcerer"],
-  ["Dwarf", "Cleric"],
+  ["Human", "Rogue"],
+  ["Elf", "Druid"],
+  ["Dragonborn", "Cleric"],
 ];
 const COLS = 4;
 const ROWS = Math.ceil(combos.length / COLS);

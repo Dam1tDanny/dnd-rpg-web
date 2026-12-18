@@ -77,6 +77,20 @@ function esc(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/**
+ * Class badge chip over a species portrait (species-first look, Dec 18):
+ * the face is the species, the round gold-rimmed chip in the corner is
+ * the class portrait — one icon per class, all 12. Rendered wherever a
+ * species portrait appears (preview, hero bar, sheet, combat label).
+ * Empty when the species has no portrait of its own (chip needs the
+ * species face to sit on) or the class art is missing.
+ */
+function classChipHtml(species: string, className: string, size: "sm" | "md" | "lg" = "md"): string {
+  const cls = CLASS_ART[className];
+  if (!SPECIES_ART[species] || !cls) return "";
+  return `<img class="class-chip ${size}" src="${cls.src}" alt="${esc(className)}" title="${esc(className)}" draggable="false" />`;
+}
+
 function hpWidth(hp: number, maxHp: number): string {
   return `${Math.max(0, Math.min(100, (hp / maxHp) * 100))}%`;
 }
@@ -341,12 +355,10 @@ export class App {
     if (!preview) return;
     const hero = new Character(this.heroName, this.pickedSpecies, this.pickedClass);
     const art = heroArt(this.pickedSpecies, this.pickedClass);
-    const classArt = CLASS_ART[this.pickedClass];
-    const showBadge = !!SPECIES_ART[this.pickedSpecies] && !!classArt;
     const species = SPECIES_REGISTRY[this.pickedSpecies];
     preview.innerHTML = `
       <div class="preview-flex">
-        ${art ? `<span class="art-wrap"><img class="preview-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />${showBadge ? `<img class="class-chip" src="${classArt!.src}" alt="${esc(this.pickedClass)}" title="${esc(this.pickedClass)}" draggable="false" />` : ""}</span>` : ""}
+        ${art ? `<span class="art-wrap"><img class="preview-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />${classChipHtml(this.pickedSpecies, this.pickedClass)}</span>` : ""}
         <div class="preview-stats">
           <div class="bar-label"><span>❤️ HP</span><strong>${hero.hp}/${hero.maxHp}</strong></div>
           <div class="hpbar"><div style="width:${hpWidth(hero.hp, hero.maxHp)}"></div></div>
@@ -436,7 +448,7 @@ export class App {
       <div class="card hero-bar">
         <div class="sheet-btn-row">
           <div class="hero-name-row">
-            ${heroImg ? `<img class="hero-thumb" src="${heroImg.src}" alt="${esc(heroImg.alt)}" draggable="false" />` : ""}
+            ${heroImg ? `<span class="art-wrap"><img class="hero-thumb" src="${heroImg.src}" alt="${esc(heroImg.alt)}" draggable="false" />${classChipHtml(player.speciesName, player.className, "sm")}</span>` : ""}
             <div class="hero-name">${esc(player.name)}</div>
           </div>
           <div class="hero-btns">
@@ -735,7 +747,7 @@ export class App {
     overlay.id = "sheet-overlay";
     overlay.innerHTML = `
       <div class="sheet-card">
-        ${art ? `<img class="sheet-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />` : ""}
+        ${art ? `<span class="art-wrap sheet-art-wrap"><img class="sheet-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />${classChipHtml(this.player.speciesName, this.player.className, "lg")}</span>` : ""}
         <h2 class="sheet-title">${esc(title ?? "🗡️ HERO PROFILE")}</h2>
         ${rest.map((l) => `<div class="journal-line">${esc(l)}</div>`).join("")}
         <button class="btn" id="sheet-back-btn" style="margin-top:12px">← Back</button>
@@ -911,7 +923,7 @@ export class App {
         </div>
 
         <div class="float-label hero-label" id="pl-label">
-          <div class="float-top"><span class="float-name">${esc(player.name)} <span class="float-sub">Lv ${player.level}</span></span><span class="ac-chip" title="Armor Class">🛡️ ${player.ac}</span></div>
+          <div class="float-top">${classChipHtml(player.speciesName, player.className, "sm")}<span class="float-name">${esc(player.name)} <span class="float-sub">Lv ${player.level}</span></span><span class="ac-chip" title="Armor Class">🛡️ ${player.ac}</span></div>
           <div class="float-hp"><div class="hpbar"><div id="pl-hp-fill" style="width:${hpWidth(player.hp, player.maxHp)}"></div></div><strong id="pl-hp-text">${player.hp}/${player.maxHp}</strong></div>
           <div class="float-xp"><div class="hpbar progress"><div id="pl-xp-fill" style="width:${Math.min(100, (player.xp / xpForLevel(player.level)) * 100)}%"></div></div><span id="pl-xp-text">${player.xp}/${xpForLevel(player.level)} XP</span></div>
         </div>

@@ -52,10 +52,12 @@ check("12 class cards", classCards.length === 12);
 const heroImg = root.querySelector<HTMLImageElement>(".hero-banner img");
 check("hero banner art inlined", !!heroImg && heroImg.src.startsWith("data:image/webp"));
 const pickArt = root.querySelectorAll<HTMLImageElement>(".pick-art");
-// 12 class portraits + 3 species portraits (Half-Orc/Dragonborn/Dwarf,
-// species-first look Dec 18) in the picker grids.
-check("15 picker portraits inlined", pickArt.length === 15 &&
+// 12 class portraits + 9 species portraits (species-first look Dec 18;
+// the full species set landed later that day) in the picker grids.
+check("21 picker portraits inlined", pickArt.length === 21 &&
   [...pickArt].every((i) => i.src.startsWith("data:image/webp")));
+const previewChip = root.querySelector<HTMLImageElement>("#preview-card .class-chip");
+check("preview carries class badge chip", !!previewChip && previewChip.src.startsWith("data:image/webp"));
 const previewArt = root.querySelector<HTMLImageElement>(".preview-art");
 check("preview portrait inlined", !!previewArt && previewArt.src.startsWith("data:image/webp"));
 // Dec 12 playtest polish: title overlays the banner; picker cards are

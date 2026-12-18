@@ -441,13 +441,14 @@ function buildProp(className: string): PropResult {
     prop.add(grip, pommel, guard, blade, tip);
     prop.rotation.z = -0.22;
   };
-  const makeShield = (face: number, trim: number) => {
+  const makeShield = (face: number, trim: number): THREE.Group => {
     shield = new THREE.Group();
     const disc = mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.06, 18), mat(face, { roughness: 0.5, metalness: 0.4 }));
     disc.rotation.x = Math.PI / 2;
     const rim = mesh(new THREE.TorusGeometry(0.36, 0.035, 7, 22), mat(trim, { roughness: 0.4, metalness: 0.6 }));
     const boss = mesh(new THREE.SphereGeometry(0.11, 10, 8), STEEL(), 0, 0, 0.06);
     shield.add(disc, rim, boss);
+    return shield;
   };
   const staff = (orbColor: number, orbGlow: number, woodColor = 0x5d4630) => {
     const pole = mesh(new THREE.CylinderGeometry(0.035, 0.045, 2.2, 7), mat(woodColor), 0, 0.25, 0);
@@ -464,15 +465,21 @@ function buildProp(className: string): PropResult {
       sword(0.98, 0.1);
       makeShield(0x4a5a74, 0xb8c0cc);
       break;
-    case "Paladin":
+    case "Paladin": {
       sword(0.88, 0.09);
-      makeShield(0xd8d2c2, 0xd4af37);
+      const palShield = makeShield(0xd8d2c2, 0xd4af37);
+      // Gold sun-cross emblem on the shield face — reads paladin,
+      // not just "fighter in white".
+      const crossV = mesh(new THREE.BoxGeometry(0.09, 0.44, 0.03), GOLD(), 0, 0, 0.07);
+      const crossH = mesh(new THREE.BoxGeometry(0.3, 0.09, 0.03), GOLD(), 0, 0.05, 0.07);
+      palShield.add(crossV, crossH);
       break;
+    }
     case "Barbarian": {
       const haft = mesh(new THREE.CylinderGeometry(0.04, 0.05, 1.25, 7), WOOD(), 0, 0.3, 0);
-      const head = mesh(new THREE.BoxGeometry(0.3, 0.4, 0.055), STEEL(), 0.2, 0.8, 0);
+      const head = mesh(new THREE.BoxGeometry(0.26, 0.34, 0.05), mat(0x77808e, { roughness: 0.45, metalness: 0.6 }), 0.18, 0.8, 0);
       head.rotation.z = -0.28;
-      const edge = mesh(new THREE.BoxGeometry(0.07, 0.5, 0.04), mat(0xd8e2ec, { roughness: 0.25, metalness: 0.75 }), 0.4, 0.76, 0);
+      const edge = mesh(new THREE.BoxGeometry(0.06, 0.42, 0.035), mat(0xd8e2ec, { roughness: 0.25, metalness: 0.75 }), 0.36, 0.76, 0);
       edge.rotation.z = -0.28;
       prop.add(edge);
       const spike = mesh(new THREE.ConeGeometry(0.06, 0.3, 6), STEEL(), 0, 1.05, 0);
@@ -481,8 +488,16 @@ function buildProp(className: string): PropResult {
       break;
     }
     case "Rogue": {
-      sword(0.42, 0.06);
-      prop.rotation.z = -0.5;
+      // Reverse-grip dagger: short dark blade, no crossguard flourish —
+      // reads rogue, not "small fighter sword".
+      const grip = mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.2, 7), mat(0x1c1c20), 0, -0.02, 0);
+      const blade = mesh(new THREE.BoxGeometry(0.05, 0.4, 0.018), mat(0x707c8c, { roughness: 0.3, metalness: 0.8 }), 0, -0.3, 0);
+      const tip = mesh(new THREE.ConeGeometry(0.036, 0.14, 4), mat(0x707c8c, { roughness: 0.3, metalness: 0.8 }), 0, -0.56, 0);
+      tip.scale.z = 0.35;
+      tip.rotation.x = Math.PI;
+      tip.rotation.y = Math.PI / 4;
+      prop.add(grip, blade, tip);
+      prop.rotation.z = -0.35;
       break;
     }
     case "Ranger": {
@@ -639,6 +654,34 @@ export function buildHeroAvatar(look: HeroLook): HeroAvatar {
     sash.rotation.set(Math.PI / 2, 0, 0.6);
     sash.scale.set(1, 1, 1.6);
     body.add(sash);
+    // Prayer-bead necklace: small wooden beads on a loop at the chest.
+    for (let i = 0; i < 9; i++) {
+      const a = Math.PI * 0.15 + (i / 8) * Math.PI * 0.7;
+      const bead = mesh(
+        new THREE.SphereGeometry(0.045, 7, 6),
+        mat(0x3a2617),
+        Math.cos(a) * 0.3,
+        1.78 - Math.sin(a) * 0.34,
+        0.34 + Math.sin(a) * 0.1,
+      );
+      bead.castShadow = false;
+      body.add(bead);
+    }
+  }
+  if (look.className === "Ranger") {
+    // Quiver on the back with arrow shafts/fletching poking out — the
+    // bow alone reads "archer", the quiver makes it read at orbit range.
+    const quiver = mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.62, 8), LEATHER(), 0.24, 1.42, -0.42);
+    quiver.rotation.z = 0.35;
+    body.add(quiver);
+    for (let i = 0; i < 3; i++) {
+      const ax = 0.14 + i * 0.09;
+      const shaft = mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.34, 5), WOOD(), ax, 1.82, -0.5 + i * 0.03);
+      shaft.rotation.z = 0.35;
+      const fletch = mesh(new THREE.ConeGeometry(0.045, 0.14, 5), mat(0xc23b2e), ax + 0.06, 1.98, -0.53 + i * 0.03);
+      fletch.rotation.z = 0.35;
+      body.add(shaft, fletch);
+    }
   }
   if (look.species === "Dragonborn") {
     // Pale belly plate down the chest.
@@ -693,7 +736,22 @@ export function buildHeroAvatar(look: HeroLook): HeroAvatar {
   const head = buildHead(look.species, spec, cls.outfit);
   head.position.y = 2.12;
   body.add(head);
-  if (cls.hood && !["Gnome", "Tiefling", "Dragonborn", "Half-Orc", "Dwarf"].includes(look.species)) {
+  // The pointed wizard hat belongs to the Wizard class (and to every
+  // Gnome, whose hat is built into the head). Nobody else wears one —
+  // that was the "everyone looks like a wizard" bug. A wizard's hat
+  // replaces the class hood.
+  const wizardHat = look.className === "Wizard" && look.species !== "Gnome";
+  if (wizardHat) {
+    const hr = 0.3 * spec.headR;
+    const hatMat = mat(cls.outfit);
+    const brim = mesh(new THREE.CylinderGeometry(hr * 1.5, hr * 1.55, 0.05, 14), hatMat, 0, 2.12 + hr * 1.02, 0);
+    const cone = mesh(new THREE.ConeGeometry(hr * 1.28, 0.95, 12), hatMat, 0.03, 2.12 + hr * 1.02 + 0.48, -0.03);
+    cone.rotation.z = 0.09;
+    const tip = mesh(new THREE.ConeGeometry(0.08, 0.32, 7), hatMat, 0.16, 2.12 + hr * 1.02 + 0.98, -0.03);
+    tip.rotation.z = 0.8;
+    body.add(brim, cone, tip);
+  }
+  if (cls.hood && !wizardHat && !["Gnome", "Tiefling", "Dragonborn", "Half-Orc", "Dwarf", "Aasimar"].includes(look.species)) {
     const hood = mesh(
       new THREE.ConeGeometry(0.44, 0.72, 12, 1, true),
       mat(cls.outfit, { side: THREE.DoubleSide }),
