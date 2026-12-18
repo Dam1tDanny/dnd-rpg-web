@@ -51,7 +51,9 @@ check("12 class cards", classCards.length === 12);
 const heroImg = root.querySelector<HTMLImageElement>(".hero-banner img");
 check("hero banner art inlined", !!heroImg && heroImg.src.startsWith("data:image/webp"));
 const pickArt = root.querySelectorAll<HTMLImageElement>(".pick-art");
-check("12 class portraits inlined", pickArt.length === 12 &&
+// 12 class portraits + 3 species portraits (Half-Orc/Dragonborn/Dwarf,
+// species-first look Dec 18) in the picker grids.
+check("15 picker portraits inlined", pickArt.length === 15 &&
   [...pickArt].every((i) => i.src.startsWith("data:image/webp")));
 const previewArt = root.querySelector<HTMLImageElement>(".preview-art");
 check("preview portrait inlined", !!previewArt && previewArt.src.startsWith("data:image/webp"));

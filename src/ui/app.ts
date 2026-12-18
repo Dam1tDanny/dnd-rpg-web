@@ -12,6 +12,8 @@ import { GridMap } from "./gridmap.js";
 import {
   CLASS_ART,
   HERO_ART,
+  SPECIES_ART,
+  heroArt,
   MONSTER_ART,
   eventArtForLines,
   eventKindForLines,
@@ -23,6 +25,7 @@ import {
   exploreSupported,
   type ExploreCallbacks,
   type ExploreHandle,
+  type HeroLook,
 } from "./explore3d.js";
 
 /**
@@ -31,7 +34,7 @@ import {
  * gets the real createExplore/exploreSupported.
  */
 export interface AppOpts {
-  exploreFactory?: (cb: ExploreCallbacks) => ExploreHandle;
+  exploreFactory?: (cb: ExploreCallbacks, look: HeroLook) => ExploreHandle;
   exploreSupportedFn?: () => boolean;
 }
 
@@ -84,7 +87,7 @@ export class App {
   private sceneArtOverride: ArtImage | null = null;
 
   // ---- 3D exploration state ----
-  private readonly exploreFactory: (cb: ExploreCallbacks) => ExploreHandle;
+  private readonly exploreFactory: (cb: ExploreCallbacks, look: HeroLook) => ExploreHandle;
   private readonly exploreSupportedFn: () => boolean;
   /** Which screen is up; gates explore callbacks and resume decisions. */
   private screen: "creation" | "adventure" | "combat" = "creation";
@@ -197,13 +200,15 @@ export class App {
     this.setMode("creation");
 
     const speciesCards = Object.entries(SPECIES_REGISTRY)
-      .map(
-        ([name, s]) => `
+      .map(([name, s]) => {
+        const art = SPECIES_ART[name];
+        return `
         <button class="pick-card ${name === this.pickedSpecies ? "selected" : ""}" data-species="${esc(name)}">
+          ${art ? `<img class="pick-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />` : ""}
           <span class="pick-name">${esc(name)}</span>
           <span class="pick-sub">${esc(s.trait)}</span>
-        </button>`
-      )
+        </button>`;
+      })
       .join("");
 
     const classCards = Object.entries(CLASS_REGISTRY)
@@ -298,11 +303,13 @@ export class App {
     const preview = this.root.querySelector("#preview-card");
     if (!preview) return;
     const hero = new Character(this.heroName, this.pickedSpecies, this.pickedClass);
-    const art = CLASS_ART[this.pickedClass];
+    const art = heroArt(this.pickedSpecies, this.pickedClass);
+    const classArt = CLASS_ART[this.pickedClass];
+    const showBadge = !!SPECIES_ART[this.pickedSpecies] && !!classArt;
     const species = SPECIES_REGISTRY[this.pickedSpecies];
     preview.innerHTML = `
       <div class="preview-flex">
-        ${art ? `<img class="preview-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />` : ""}
+        ${art ? `<span class="art-wrap"><img class="preview-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />${showBadge ? `<img class="class-chip" src="${classArt!.src}" alt="${esc(this.pickedClass)}" title="${esc(this.pickedClass)}" draggable="false" />` : ""}</span>` : ""}
         <div class="preview-stats">
           <div class="bar-label"><span>❤️ HP</span><strong>${hero.hp}/${hero.maxHp}</strong></div>
           <div class="hpbar"><div style="width:${hpWidth(hero.hp, hero.maxHp)}"></div></div>
@@ -338,11 +345,17 @@ export class App {
     if (this.explorePref !== "3d") return "2d";
     if (!this.explore) {
       try {
-        this.explore = this.exploreFactory({
-          onDistance: (worldMeters) => this.onExploreDistance(worldMeters),
-          onEncounterZoneEntered: () => this.startPendingCombat(),
-          onNpcApproach: () => this.onNpcApproach(),
-        });
+        this.explore = this.exploreFactory(
+          {
+            onDistance: (worldMeters) => this.onExploreDistance(worldMeters),
+            onEncounterZoneEntered: () => this.startPendingCombat(),
+            onNpcApproach: () => this.onNpcApproach(),
+          },
+          {
+            species: this.player?.speciesName ?? "Human",
+            className: this.player?.className ?? "Wizard",
+          },
+        );
         this.exploreStarted = false;
       } catch {
         this.explore = null;
@@ -366,7 +379,7 @@ export class App {
     if (!opts?.keepSceneArt) this.sceneArtOverride = null;
     const player = this.player;
     const engine = this.engine;
-    const heroArt = CLASS_ART[player.className];
+    const heroImg = heroArt(player.speciesName, player.className);
     const scene = locationArt(engine.totalDistance);
     this.exploreMode = this.resolveExploreMode();
     const in3d = this.exploreMode === "3d";
@@ -385,7 +398,7 @@ export class App {
       <div class="card hero-bar">
         <div class="sheet-btn-row">
           <div class="hero-name-row">
-            ${heroArt ? `<img class="hero-thumb" src="${heroArt.src}" alt="${esc(heroArt.alt)}" draggable="false" />` : ""}
+            ${heroImg ? `<img class="hero-thumb" src="${heroImg.src}" alt="${esc(heroImg.alt)}" draggable="false" />` : ""}
             <div class="hero-name">${esc(player.name)}</div>
           </div>
           <div class="hero-btns">
@@ -679,7 +692,7 @@ export class App {
     if (this.root.querySelector("#menu-overlay")) return;
     const lines = this.player.summaryLines();
     const [title, ...rest] = lines;
-    const art = CLASS_ART[this.player.className];
+    const art = heroArt(this.player.speciesName, this.player.className);
     const overlay = document.createElement("div");
     overlay.id = "sheet-overlay";
     overlay.innerHTML = `
@@ -799,7 +812,7 @@ export class App {
       .join("");
 
     const monsterArt = MONSTER_ART[monster.name];
-    const heroArt = CLASS_ART[player.className];
+    const heroImg = heroArt(player.speciesName, player.className);
 
     this.root.innerHTML = `
       <div class="card combatants">
@@ -815,7 +828,7 @@ export class App {
         </div>
         <div class="combatant">
           <div class="combatant-head">
-            ${heroArt ? `<img class="combatant-art" src="${heroArt.src}" alt="${esc(heroArt.alt)}" draggable="false" />` : ""}
+            ${heroImg ? `<img class="combatant-art" src="${heroImg.src}" alt="${esc(heroImg.alt)}" draggable="false" />` : ""}
             <div class="combatant-info">
               <div class="hero-name">${esc(player.name)}</div>
               <div class="bar-label"><span>❤️ You</span><strong id="pl-hp-text">${player.hp}/${player.maxHp}</strong></div>

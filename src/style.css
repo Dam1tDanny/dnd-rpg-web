@@ -1105,3 +1105,23 @@ body {
     min-height: 52px;
   }
 }
+
+/* Species portrait + class badge chip (species-first look, Dec 18). */
+.art-wrap {
+  position: relative;
+  flex: none;
+  display: inline-block;
+}
+.class-chip {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 34px;
+  height: 34px;
+  object-fit: cover;
+  object-position: center 18%;
+  border-radius: 50%;
+  border: 2px solid var(--gold, #d4af37);
+  background: var(--bg2);
+  user-select: none;
+}

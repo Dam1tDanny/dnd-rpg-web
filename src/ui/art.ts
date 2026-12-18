@@ -36,6 +36,23 @@ export const CLASS_ART: Record<string, ArtImage> = {
   Sorcerer: img("class-sorcerer", "Sorcerer portrait"),
 };
 
+/**
+ * Species portraits, keyed by SPECIES_REGISTRY name. Species-first
+ * (Dec 18, 2026): the hero's face is their species, class is the badge.
+ * Half-Orc / Dragonborn / Dwarf first (most played); the rest fall back
+ * to the class portrait until their art lands.
+ */
+export const SPECIES_ART: Record<string, ArtImage> = {
+  "Half-Orc": img("species-half-orc", "Half-Orc portrait"),
+  Dragonborn: img("species-dragonborn", "Dragonborn portrait"),
+  Dwarf: img("species-dwarf", "Dwarf portrait"),
+};
+
+/** Hero portrait: species art when it exists, else the class portrait. */
+export function heroArt(species: string, className: string): ArtImage | undefined {
+  return SPECIES_ART[species] ?? CLASS_ART[className];
+}
+
 /** Monster portraits, keyed by monster name from the encounter tables. */
 export const MONSTER_ART: Record<string, ArtImage> = {
   "Goblin Scout": img("monster-goblin-scout", "Goblin Scout"),

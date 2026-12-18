@@ -18,6 +18,9 @@
 // Styling lives in style.css under .explore3d / .explore-* classes.
 
 import * as THREE from "three";
+import { buildHeroAvatar, type HeroLook } from "./avatar3d.js";
+
+export type { HeroLook };
 
 export type EventKind = "chest" | "fountain" | "runes";
 
@@ -116,7 +119,7 @@ function div(cls: string, parent: HTMLElement, text?: string): HTMLDivElement {
 }
 
 /** Create the 3D exploration view. Throws if GL init fails. */
-export function createExplore(cb: ExploreCallbacks): ExploreHandle {
+export function createExplore(cb: ExploreCallbacks, look?: HeroLook): ExploreHandle {
   let disposed = false;
   let running = false;
   let rafId = 0;
@@ -770,60 +773,16 @@ export function createExplore(cb: ExploreCallbacks): ExploreHandle {
     scene.add(fireflies);
   }
 
-  /* ---------- player (hooded, staff-carrying) ---------- */
-  const player = new THREE.Group();
-  let playerStaff!: THREE.Group;
-  let orbMat!: THREE.MeshStandardMaterial;
-  {
-    const cloak = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.7, 12), mat(0x2e3a6b));
-    cloak.position.y = 0.85;
-    cloak.castShadow = true;
-    player.add(cloak);
-    const shoulders = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), mat(0x36447c));
-    shoulders.position.y = 1.55;
-    shoulders.scale.set(1, 0.72, 1);
-    shoulders.castShadow = true;
-    player.add(shoulders);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), mat(0xe0aa84));
-    head.position.y = 1.92;
-    head.castShadow = true;
-    player.add(head);
-    const hood = new THREE.Mesh(
-      new THREE.ConeGeometry(0.4, 0.85, 12, 1, true),
-      mat(0x2e3a6b, { side: THREE.DoubleSide }),
-    );
-    hood.position.set(0, 2.14, -0.07);
-    hood.rotation.x = -0.22;
-    player.add(hood);
-    const belt = new THREE.Mesh(
-      new THREE.TorusGeometry(0.4, 0.055, 8, 20),
-      mat(0xd4af37, { roughness: 0.45, metalness: 0.55 }),
-    );
-    belt.rotation.x = Math.PI / 2;
-    belt.position.y = 1.08;
-    player.add(belt);
-    playerStaff = new THREE.Group();
-    playerStaff.position.set(0.58, 0, 0.12);
-    playerStaff.rotation.z = 0.1;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 2.25, 7), mat(0x5d4630));
-    pole.position.y = 1.12;
-    pole.castShadow = true;
-    playerStaff.add(pole);
-    orbMat = new THREE.MeshStandardMaterial({
-      color: 0x9fd8ff,
-      emissive: 0x4da6ff,
-      emissiveIntensity: 1.8,
-    });
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), orbMat);
-    orb.position.y = 2.36;
-    playerStaff.add(orb);
-    const ol = new THREE.PointLight(0x6fb7ff, 0.65, 8.5, 1.7);
-    ol.position.y = 2.36;
-    playerStaff.add(ol);
-    player.add(playerStaff);
-    player.position.set(0, 0, 15.5);
-    scene.add(player);
-  }
+  /* ---------- player (species-first avatar, class prop) ---------- */
+  const avatar = buildHeroAvatar(
+    look ?? { species: "Human", className: "Wizard" },
+  );
+  const player = avatar.group;
+  const playerProp = avatar.prop;
+  const propBaseRotX = playerProp.rotation.x;
+  const glowMat = avatar.glowMat;
+  player.position.set(0, 0, 15.5);
+  scene.add(player);
 
   /* ---------- event props (new vs prototype) ---------- */
   const ironMat = mat(0x2c2c34, { roughness: 0.5, metalness: 0.6 });
@@ -1367,7 +1326,7 @@ export function createExplore(cb: ExploreCallbacks): ExploreHandle {
       while (diff < -Math.PI) diff += Math.PI * 2;
       player.rotation.y += diff * Math.min(1, dt * 11);
       player.position.y = Math.abs(Math.sin(t * 9)) * 0.09;
-      playerStaff.rotation.x = Math.sin(t * 9) * 0.14;
+      playerProp.rotation.x = propBaseRotX + Math.sin(t * 9) * 0.14;
       if (distAccum >= 1) {
         const chunk = distAccum;
         distAccum = 0;
@@ -1376,9 +1335,9 @@ export function createExplore(cb: ExploreCallbacks): ExploreHandle {
       }
     } else {
       player.position.y *= 0.8;
-      playerStaff.rotation.x *= 0.9;
+      playerProp.rotation.x += (propBaseRotX - playerProp.rotation.x) * 0.1;
     }
-    orbMat.emissiveIntensity = 1.55 + Math.sin(t * 2.6) * 0.45;
+    if (glowMat) glowMat.emissiveIntensity = 1.55 + Math.sin(t * 2.6) * 0.45;
 
     /* encounter ring trigger (fires exactly once per activation) */
     if (encounterActive) {
