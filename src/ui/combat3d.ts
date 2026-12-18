@@ -1,0 +1,568 @@
+// 3D combat arena (Dec 18, 2026, combat v3).
+//
+// Danny's vision: "Combat opens it looks much like in the meadow. You
+// tap your character then it show a wheel like menu... Attack rolls pop
+// up, floating AC, and HP bars over character and monsters."
+//
+// So the fight happens in a little meadow clearing dressed like
+// explore3d's Thornwood (dusk sky, pines, mushrooms, fireflies), staged
+// RAID-style: hero foreground lower-left with their back three-quarter
+// to camera, monster facing them upper-right. This module owns only the
+// scene + animation; src/ui/app.ts owns game state, the wheel menu, the
+// floating HP/AC labels, and the dice popups (DOM overlays positioned
+// from the anchor points reported here each frame).
+//
+// Presentation only, like explore3d: no game logic, no journal. Created
+// per fight and disposed when combat ends so the extra WebGL context
+// doesn't linger next to the exploration scene's.
+
+import * as THREE from "three";
+import { buildHeroAvatar, type HeroLook } from "./avatar3d.js";
+import { buildMonsterAvatar } from "./monster3d.js";
+
+export interface ArenaAnchors {
+  /** Screen px within the arena element, above the hero's head. */
+  hero: { x: number; y: number };
+  /** Screen px within the arena element, above the monster's head. */
+  monster: { x: number; y: number };
+  /** Hero body center (wheel menu anchor). */
+  heroBody: { x: number; y: number };
+}
+
+export interface CombatArenaHandle {
+  readonly element: HTMLElement;
+  start(): void;
+  pause(): void;
+  resume(): void;
+  dispose(): void;
+  /** Attack lunge toward the opponent, then settle back. */
+  lunge(side: "hero" | "monster"): void;
+  /** Hit reaction: quick shake + red flash ring. */
+  hurt(side: "hero" | "monster"): void;
+  /** Death: topple over and sink slightly. */
+  fall(side: "hero" | "monster"): void;
+}
+
+export interface CombatArenaCallbacks {
+  /** Hero tapped in the scene (raycast, generous hit cylinder). */
+  onHeroTap(): void;
+  /** Tapped anywhere that isn't the hero (close the wheel). */
+  onGroundTap(): void;
+  /** Label/wheel anchor positions, reported every frame. */
+  onAnchors(a: ArenaAnchors): void;
+}
+
+const HERO_POS = new THREE.Vector3(-1.05, 0, 0.95);
+const MONSTER_POS = new THREE.Vector3(0.85, 0, -1.6);
+
+function mat(color: number, opts?: THREE.MeshStandardMaterialParameters) {
+  return new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.95,
+    metalness: 0,
+    flatShading: true,
+    ...opts,
+  });
+}
+
+/**
+ * Create the arena. Throws if GL init fails — the App catches and falls
+ * back to the painted-art stage with the same labels/wheel/popups.
+ */
+export function createCombatArena(
+  cb: CombatArenaCallbacks,
+  look: HeroLook,
+  monsterName: string,
+): CombatArenaHandle {
+  let disposed = false;
+  let running = false;
+  let rafId = 0;
+  let lastNow = 0;
+  let elapsed = 0;
+
+  const root = document.createElement("div");
+  root.className = "combat3d";
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(1, 1, false);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputEncoding = THREE.sRGBEncoding; // r149 API, matches explore3d
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  renderer.domElement.style.display = "block";
+  renderer.domElement.style.width = "100%";
+  renderer.domElement.style.height = "100%";
+  renderer.domElement.style.touchAction = "manipulation";
+  root.appendChild(renderer.domElement);
+
+  /* ---------- scene / camera / lights (Thornwood dusk) ---------- */
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1a1428);
+  scene.fog = new THREE.Fog(0x1a1428, 20, 55);
+
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 120);
+  camera.position.set(0.05, 3.15, 6.5);
+  camera.lookAt(0, 1.05, -0.45);
+
+  scene.add(new THREE.HemisphereLight(0x8a7bd8, 0x1e2a1c, 0.8));
+  const moonLight = new THREE.DirectionalLight(0xbdc8ff, 1.0);
+  moonLight.position.set(-9, 14, 6);
+  moonLight.castShadow = true;
+  moonLight.shadow.mapSize.set(1024, 1024);
+  moonLight.shadow.camera.left = -9;
+  moonLight.shadow.camera.right = 9;
+  moonLight.shadow.camera.top = 9;
+  moonLight.shadow.camera.bottom = -9;
+  moonLight.shadow.camera.far = 40;
+  scene.add(moonLight);
+  const duskLight = new THREE.DirectionalLight(0xff9a5c, 0.32);
+  duskLight.position.set(10, 5, -8);
+  scene.add(duskLight);
+  // Warm campfire-ish fill from camera side so faces read.
+  const fill = new THREE.PointLight(0xffc98a, 0.55, 18, 1.6);
+  fill.position.set(-2.5, 2.6, 5.5);
+  scene.add(fill);
+
+  /* ---------- sky: stars + moon ---------- */
+  {
+    const starGeo = new THREE.BufferGeometry();
+    const pts: number[] = [];
+    let seed = 1234567;
+    const rnd = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    for (let i = 0; i < 260; i++) {
+      const a = rnd() * Math.PI * 2;
+      const e = 0.25 + rnd() * 1.1;
+      const r = 48;
+      pts.push(Math.cos(a) * Math.cos(e) * r, Math.sin(e) * r, Math.sin(a) * Math.cos(e) * r - 10);
+    }
+    starGeo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    const stars = new THREE.Points(
+      starGeo,
+      new THREE.PointsMaterial({ color: 0xcfd4ff, size: 0.14, fog: false, transparent: true, opacity: 0.85 }),
+    );
+    scene.add(stars);
+    const moon = new THREE.Mesh(
+      new THREE.CircleGeometry(2.1, 28),
+      new THREE.MeshBasicMaterial({ color: 0xf2ead2, fog: false }),
+    );
+    moon.position.set(-11, 12.5, -34);
+    moon.lookAt(camera.position);
+    scene.add(moon);
+    const halo = new THREE.Mesh(
+      new THREE.CircleGeometry(3.4, 28),
+      new THREE.MeshBasicMaterial({ color: 0x8a7bd8, fog: false, transparent: true, opacity: 0.22 }),
+    );
+    halo.position.copy(moon.position).z -= 0.1;
+    halo.lookAt(camera.position);
+    scene.add(halo);
+  }
+
+  /* ---------- meadow ground + dirt patch + grass tufts ---------- */
+  {
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(26, 36), mat(0x2c4630));
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+    // Worn dirt where the fight happens.
+    const dirt = new THREE.Mesh(new THREE.CircleGeometry(4.6, 28), mat(0x5a4632));
+    dirt.rotation.x = -Math.PI / 2;
+    dirt.position.set(0, 0.012, -0.3);
+    dirt.scale.set(1, 1.25, 1);
+    dirt.receiveShadow = true;
+    scene.add(dirt);
+    const dirtInner = new THREE.Mesh(new THREE.CircleGeometry(3.1, 24), mat(0x6b5638));
+    dirtInner.rotation.x = -Math.PI / 2;
+    dirtInner.position.set(0, 0.02, -0.3);
+    dirtInner.scale.set(1, 1.25, 1);
+    dirtInner.receiveShadow = true;
+    scene.add(dirtInner);
+
+    let seed = 987654;
+    const rnd = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    // Grass tufts (instanced cones) outside the dirt.
+    const tuftGeo = new THREE.ConeGeometry(0.09, 0.42, 5);
+    const tufts = new THREE.InstancedMesh(tuftGeo, mat(0x3f6b3a), 240);
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    let placed = 0;
+    while (placed < 240) {
+      const a = rnd() * Math.PI * 2;
+      const r = 3.4 + rnd() * 13;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r - 0.3;
+      if (z > 4.5 && Math.abs(x) < 4) continue; // keep camera foreground clear
+      dummy.position.set(x, 0.18, z);
+      dummy.rotation.set((rnd() - 0.5) * 0.35, rnd() * Math.PI, (rnd() - 0.5) * 0.35);
+      const s = 0.7 + rnd() * 1.1;
+      dummy.scale.set(s, s, s);
+      dummy.updateMatrix();
+      tufts.setMatrixAt(placed, dummy.matrix);
+      col.setHSL(0.32 + rnd() * 0.05, 0.42, 0.24 + rnd() * 0.14);
+      tufts.setColorAt(placed, col);
+      placed++;
+    }
+    if (tufts.instanceColor) tufts.instanceColor.needsUpdate = true;
+    scene.add(tufts);
+
+    // Mushrooms with pale caps, like the clearing.
+    for (let i = 0; i < 14; i++) {
+      const a = rnd() * Math.PI * 2;
+      const r = 4.2 + rnd() * 8;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r - 0.5;
+      if (z > 3.5) continue;
+      const s = 0.7 + rnd() * 0.9;
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.24, 7), mat(0xe8e0d0));
+      stem.position.set(x, 0.12 * s, z);
+      stem.scale.setScalar(s);
+      const cap = new THREE.Mesh(
+        new THREE.ConeGeometry(0.17, 0.16, 9),
+        mat(i % 3 === 0 ? 0xb84a6b : 0x8a6bb8),
+      );
+      cap.position.set(x, 0.3 * s, z);
+      cap.scale.setScalar(s);
+      cap.castShadow = true;
+      scene.add(stem, cap);
+    }
+
+    // Rocks.
+    for (let i = 0; i < 10; i++) {
+      const a = rnd() * Math.PI * 2;
+      const r = 5 + rnd() * 9;
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.3 + rnd() * 0.55, 0), mat(0x5c5470));
+      rock.position.set(Math.cos(a) * r, 0.16, Math.sin(a) * r - 1);
+      rock.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      scene.add(rock);
+    }
+  }
+
+  /* ---------- pine ring ---------- */
+  {
+    let seed = 24680;
+    const rnd = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const spots: { x: number; z: number; s: number }[] = [];
+    for (let i = 0; i < 46; i++) {
+      const a = (i / 46) * Math.PI * 2 + rnd() * 0.12;
+      const r = 13.5 + rnd() * 7;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r - 2;
+      if (z > 6) continue; // nothing between camera and fight
+      spots.push({ x, z, s: 0.85 + rnd() * 0.9 });
+    }
+    const trunkGeo = new THREE.CylinderGeometry(0.16, 0.26, 1.6, 7);
+    const coneGeo = new THREE.ConeGeometry(1.55, 3.6, 8);
+    const cone2Geo = new THREE.ConeGeometry(1.1, 2.8, 8);
+    const trunks = new THREE.InstancedMesh(trunkGeo, mat(0x4a3421), spots.length);
+    const cones = new THREE.InstancedMesh(coneGeo, mat(0xffffff), spots.length);
+    const cones2 = new THREE.InstancedMesh(cone2Geo, mat(0xffffff), spots.length);
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    spots.forEach((p, i) => {
+      dummy.rotation.set(0, rnd() * Math.PI, 0);
+      dummy.scale.setScalar(p.s);
+      dummy.position.set(p.x, 0.8 * p.s, p.z);
+      dummy.updateMatrix();
+      trunks.setMatrixAt(i, dummy.matrix);
+      dummy.position.y = (1.6 + 1.8) * p.s;
+      dummy.updateMatrix();
+      cones.setMatrixAt(i, dummy.matrix);
+      col.setHSL(0.36 + rnd() * 0.04, 0.4, 0.16 + rnd() * 0.1);
+      cones.setColorAt(i, col);
+      dummy.position.y = (1.6 + 3.4) * p.s;
+      dummy.updateMatrix();
+      cones2.setMatrixAt(i, dummy.matrix);
+      col.setHSL(0.36 + rnd() * 0.04, 0.42, 0.2 + rnd() * 0.1);
+      cones2.setColorAt(i, col);
+    });
+    if (cones.instanceColor) cones.instanceColor.needsUpdate = true;
+    if (cones2.instanceColor) cones2.instanceColor.needsUpdate = true;
+    cones.castShadow = true;
+    scene.add(trunks, cones, cones2);
+  }
+
+  /* ---------- fireflies ---------- */
+  let fireflies: THREE.Points;
+  let fireflyBase: Float32Array;
+  {
+    const N = 60;
+    fireflyBase = new Float32Array(N * 3);
+    const pos = new Float32Array(N * 3);
+    let seed = 13579;
+    const rnd = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    for (let i = 0; i < N; i++) {
+      fireflyBase[i * 3] = (rnd() - 0.5) * 18;
+      fireflyBase[i * 3 + 1] = 0.5 + rnd() * 2.6;
+      fireflyBase[i * 3 + 2] = -8 + rnd() * 12;
+    }
+    pos.set(fireflyBase);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    fireflies = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({
+        color: 0xffe9a3, size: 0.09, transparent: true, opacity: 0.85,
+        depthWrite: false,
+      }),
+    );
+    scene.add(fireflies);
+  }
+
+  /* ---------- combatants ---------- */
+  const hero = buildHeroAvatar(look);
+  hero.group.position.copy(HERO_POS);
+  // Face the monster (avatar faces +z at rotation 0).
+  const heroYaw = Math.atan2(MONSTER_POS.x - HERO_POS.x, MONSTER_POS.z - HERO_POS.z);
+  hero.group.rotation.y = heroYaw;
+  scene.add(hero.group);
+
+  const monster = buildMonsterAvatar(monsterName);
+  // Goblins/wolves read small at arena distance; scale up a touch
+  // (owlbears need no help looming).
+  const monsterScale = monsterName === "Owlbear" ? 1.05 : monsterName === "Dire Wolf" ? 1.22 : 1.3;
+  monster.group.scale.setScalar(monsterScale);
+  monster.labelHeight *= monsterScale;
+  monster.group.position.copy(MONSTER_POS);
+  const monsterYaw = Math.atan2(HERO_POS.x - MONSTER_POS.x, HERO_POS.z - MONSTER_POS.z);
+  monster.group.rotation.y = monsterYaw;
+  scene.add(monster.group);
+
+  // Gold ring under the hero (tap target affordance), red under monster.
+  const ring = (pos: THREE.Vector3, color: number, r: number) => {
+    const m = new THREE.Mesh(
+      new THREE.RingGeometry(r - 0.09, r, 36),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, side: THREE.DoubleSide }),
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(pos.x, 0.03, pos.z);
+    scene.add(m);
+    return m;
+  };
+  const heroRing = ring(HERO_POS, 0xd4af37, 0.95);
+  const monsterRing = ring(MONSTER_POS, 0xc0392b, monsterName === "Owlbear" ? 1.5 : 1.1);
+
+  // Invisible fat cylinder so tapping the hero is forgiving on a phone.
+  const heroHit = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.05, 1.05, 3.0, 10),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  heroHit.position.set(HERO_POS.x, 1.5, HERO_POS.z);
+  scene.add(heroHit);
+
+  /* ---------- animation state ---------- */
+  interface Anim {
+    kind: "lunge" | "hurt" | "fall";
+    side: "hero" | "monster";
+    t: number;
+    dur: number;
+  }
+  const anims: Anim[] = [];
+  const fallen = { hero: false, monster: false };
+  const basePos = { hero: HERO_POS.clone(), monster: MONSTER_POS.clone() };
+  const groupOf = (side: "hero" | "monster") => (side === "hero" ? hero.group : monster.group);
+  const toward = (side: "hero" | "monster") => {
+    const from = basePos[side];
+    const to = basePos[side === "hero" ? "monster" : "hero"];
+    return new THREE.Vector3(to.x - from.x, 0, to.z - from.z).normalize();
+  };
+
+  function startAnim(kind: Anim["kind"], side: "hero" | "monster"): void {
+    if (disposed) return;
+    if (kind === "fall") fallen[side] = true;
+    // A fresh lunge/hurt replaces a stale one on the same side.
+    for (let i = anims.length - 1; i >= 0; i--) {
+      if (anims[i].side === side && anims[i].kind !== "fall") anims.splice(i, 1);
+    }
+    anims.push({ kind, side, t: 0, dur: kind === "lunge" ? 0.55 : kind === "hurt" ? 0.45 : 0.9 });
+    if (running) return;
+    // Arena may be paused (sheet open); still render the beat once.
+    renderFrame(0);
+  }
+
+  /* ---------- sizing ---------- */
+  function resize(): void {
+    const w = root.clientWidth || 1;
+    const h = root.clientHeight || 1;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h, false);
+  }
+  const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => resize()) : null;
+  ro?.observe(root);
+
+  /* ---------- tap handling (raycast hero) ---------- */
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  function onPointerDown(ev: PointerEvent): void {
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    ndc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    ndc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(ndc, camera);
+    const hits = raycaster.intersectObject(heroHit, false);
+    if (hits.length) cb.onHeroTap();
+    else cb.onGroundTap();
+  }
+  renderer.domElement.addEventListener("pointerdown", onPointerDown);
+
+  /* ---------- anchors for DOM labels/wheel ---------- */
+  const proj = new THREE.Vector3();
+  function project(p: THREE.Vector3): { x: number; y: number } {
+    proj.copy(p).project(camera);
+    const w = root.clientWidth || 1;
+    const h = root.clientHeight || 1;
+    return { x: ((proj.x + 1) / 2) * w, y: ((1 - proj.y) / 2) * h };
+  }
+  function reportAnchors(): void {
+    const heroHead = hero.group.position.clone();
+    heroHead.y += 2.85;
+    const heroBody = hero.group.position.clone();
+    heroBody.y += 1.25;
+    const monHead = monster.group.position.clone();
+    monHead.y += monster.labelHeight;
+    cb.onAnchors({
+      hero: project(heroHead),
+      monster: project(monHead),
+      heroBody: project(heroBody),
+    });
+  }
+
+  /* ---------- frame ---------- */
+  function renderFrame(dt: number): void {
+    elapsed += dt;
+    const t = elapsed;
+
+    // Idle life: breathing bob, prop sway, glow pulse, ring pulse.
+    if (!fallen.hero) {
+      hero.group.position.y = Math.abs(Math.sin(t * 2.1)) * 0.045;
+      hero.prop.rotation.x = Math.sin(t * 2.1) * 0.07;
+      if (hero.glowMat) hero.glowMat.emissiveIntensity = 1.6 + Math.sin(t * 3.2) * 0.55;
+    }
+    if (!fallen.monster) {
+      monster.group.position.y = Math.abs(Math.sin(t * 1.7 + 1.3)) * monster.bobAmp;
+      monster.group.rotation.y = monsterYaw + Math.sin(t * 0.9) * 0.06;
+    }
+    const pulse = 0.62 + Math.sin(t * 3.4) * 0.22;
+    (heroRing.material as THREE.MeshBasicMaterial).opacity = fallen.hero ? 0.15 : pulse;
+    (monsterRing.material as THREE.MeshBasicMaterial).opacity = fallen.monster ? 0.15 : pulse * 0.9;
+
+    // Fireflies drift.
+    const posAttr = fireflies.geometry.getAttribute("position") as THREE.BufferAttribute;
+    for (let i = 0; i < posAttr.count; i++) {
+      posAttr.setXYZ(
+        i,
+        fireflyBase[i * 3] + Math.sin(t * 0.7 + i * 1.7) * 0.6,
+        fireflyBase[i * 3 + 1] + Math.sin(t * 1.1 + i * 2.3) * 0.3,
+        fireflyBase[i * 3 + 2] + Math.cos(t * 0.55 + i * 1.3) * 0.6,
+      );
+    }
+    posAttr.needsUpdate = true;
+
+    // Action animations, layered over idle.
+    for (let i = anims.length - 1; i >= 0; i--) {
+      const a = anims[i];
+      a.t += dt;
+      const k = Math.min(1, a.t / a.dur);
+      const grp = groupOf(a.side);
+      if (a.kind === "lunge") {
+        // Dart 55% of the way to the foe and back, with a hop.
+        const reach = Math.sin(k * Math.PI);
+        const dir = toward(a.side);
+        const dist = basePos.hero.distanceTo(basePos.monster) * 0.52;
+        grp.position.x = basePos[a.side].x + dir.x * dist * reach;
+        grp.position.z = basePos[a.side].z + dir.z * dist * reach;
+        grp.position.y += Math.sin(k * Math.PI) * 0.32;
+        grp.rotation.x = reach * 0.22;
+      } else if (a.kind === "hurt") {
+        const shake = Math.sin(k * Math.PI * 6) * (1 - k) * 0.09;
+        const dir = toward(a.side);
+        grp.position.x = basePos[a.side].x - dir.x * 0.22 * Math.sin(k * Math.PI) + shake;
+        grp.position.z = basePos[a.side].z - dir.z * 0.22 * Math.sin(k * Math.PI);
+        grp.rotation.z = shake * 1.6;
+      } else {
+        // Fall: topple backward, settle on the ground.
+        const ease = 1 - Math.pow(1 - k, 3);
+        grp.rotation.x = -ease * (Math.PI / 2 - 0.12);
+        grp.position.y = ease * 0.12;
+      }
+      if (k >= 1) {
+        if (a.kind !== "fall") {
+          grp.position.x = basePos[a.side].x;
+          grp.position.z = basePos[a.side].z;
+          grp.rotation.x = 0;
+          grp.rotation.z = 0;
+        }
+        anims.splice(i, 1);
+      }
+    }
+
+    renderer.render(scene, camera);
+    reportAnchors();
+  }
+
+  function loop(now: number): void {
+    if (!running || disposed) return;
+    const dt = Math.min(0.05, lastNow ? (now - lastNow) / 1000 : 0.016);
+    lastNow = now;
+    renderFrame(dt);
+    rafId = requestAnimationFrame(loop);
+  }
+
+  return {
+    element: root,
+    start() {
+      if (disposed || running) return;
+      resize();
+      running = true;
+      lastNow = 0;
+      rafId = requestAnimationFrame(loop);
+    },
+    pause() {
+      running = false;
+      cancelAnimationFrame(rafId);
+    },
+    resume() {
+      if (disposed || running) return;
+      resize();
+      running = true;
+      lastNow = 0;
+      rafId = requestAnimationFrame(loop);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      running = false;
+      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      scene.traverse((o) => {
+        const meshObj = o as THREE.Mesh;
+        if (meshObj.geometry) meshObj.geometry.dispose();
+        const m = meshObj.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(m)) m.forEach((x) => x.dispose());
+        else if (m) m.dispose();
+      });
+      renderer.dispose();
+      renderer.forceContextLoss();
+      root.remove();
+    },
+    lunge: (side) => startAnim("lunge", side),
+    hurt: (side) => startAnim("hurt", side),
+    fall: (side) => startAnim("fall", side),
+  };
+}

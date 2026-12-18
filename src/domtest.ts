@@ -10,6 +10,7 @@ import { JSDOM } from "jsdom";
 import { setSeed } from "./game/rng.js";
 import { App } from "./ui/app.js";
 import type { EventKind, ExploreCallbacks, ExploreHandle } from "./ui/explore3d.js";
+import type { CombatArenaCallbacks, CombatArenaHandle } from "./ui/combat3d.js";
 
 const dom = new JSDOM(`<!doctype html><html><body><div id="app"></div></body></html>`);
 (globalThis as Record<string, unknown>)["window"] = dom.window;
@@ -264,6 +265,34 @@ check("no menu button in combat (no mid-combat shopping)", !root.querySelector("
 check("sheet opens over combat", click("#sheet-btn") && !!root.querySelector("#sheet-overlay"));
 check("sheet back returns to combat intact", click("#sheet-back-btn") && !!root.querySelector("#attack-btn"));
 check("battle grid renders", !!root.querySelector(".battle-grid"));
+// Combat v3: meadow arena (painted fallback in jsdom), floating HP/AC
+// labels, tap-hero wheel menu, ticker log, map toggle, fallback bar.
+check("v3 arena + fallback art", !!root.querySelector(".arena-wrap #arena-fallback"));
+check("v3 floating labels with AC chips",
+  !!root.querySelector("#mon-label .ac-chip") && !!root.querySelector("#pl-label .ac-chip") &&
+  !!root.querySelector("#mon-hp-fill") && !!root.querySelector("#pl-hp-fill"));
+check("v3 ticker log slot", !!root.querySelector(".ticker-slot .journal.combat-log"));
+check("v3 fallback command bar", !!root.querySelector("#combat-controls.command-bar #attack-btn"));
+check("v3 hero hint present", !!root.querySelector("#hero-hint"));
+const wheel = root.querySelector<HTMLElement>("#wheel-menu");
+check("v3 wheel starts hidden", !!wheel && wheel.hidden);
+click("#hero-hint");
+check("v3 tap hero opens wheel", !!wheel && !wheel.hidden);
+const wheelActions = [...root.querySelectorAll("[data-wheel]")].map((b) => (b as HTMLElement).dataset["wheel"]);
+check("v3 wheel has attack/move/bag/flee", ["attack", "move", "bag", "flee"].every((a) => wheelActions.includes(a)));
+check("v3 Dragonborn wheel has ability", wheelActions.includes("ability"));
+click('[data-wheel="bag"]');
+check("v3 wheel bag opens bag panel", !(root.querySelector<HTMLElement>("#bag-panel")?.hidden ?? true));
+check("v3 bag shows potions/gold/weapon", text().includes("Bag") && !!root.querySelector("#bag-drink-btn"));
+click("#bag-close");
+click("#hero-hint");
+click('[data-wheel="move"]');
+check("v3 wheel move opens map", !(root.querySelector<HTMLElement>("#map-panel")?.hidden ?? true));
+const mapPanel = root.querySelector<HTMLElement>("#map-panel");
+check("v3 map panel exists", !!mapPanel && !!root.querySelector("#map-toggle"));
+click("#map-close");
+check("v3 map close hides panel", !!mapPanel && mapPanel.hidden === true);
+check("v3 roll pop elements present", !!root.querySelector("#roll-pop-mon") && !!root.querySelector("#roll-pop-pl"));
 check("combat controls in sticky footer", !!root.querySelector("#combat-controls.action-footer"));
 const combatArt = root.querySelectorAll<HTMLImageElement>(".combatant-art");
 check("monster + hero combat portraits inlined", combatArt.length === 2 &&
@@ -399,7 +428,32 @@ if (abilityBtn) {
     };
   };
 
-  new App(root2, { exploreFactory, exploreSupportedFn: () => true }).start();
+  const arenaFake = {
+    element: null as HTMLElement | null,
+    cb: null as CombatArenaCallbacks | null,
+    monster: "",
+    starts: 0, disposes: 0,
+    lunges: [] as string[], hurts: [] as string[], falls: [] as string[],
+  };
+  const arenaFactory = (cb: CombatArenaCallbacks, _look: unknown, monsterName: string): CombatArenaHandle => {
+    arenaFake.cb = cb;
+    arenaFake.monster = monsterName;
+    const element = document.createElement("div");
+    element.className = "combat3d";
+    arenaFake.element = element;
+    return {
+      element,
+      start: () => { arenaFake.starts++; },
+      pause: () => {},
+      resume: () => {},
+      dispose: () => { arenaFake.disposes++; },
+      lunge: (side) => { arenaFake.lunges.push(side); },
+      hurt: (side) => { arenaFake.hurts.push(side); },
+      fall: (side) => { arenaFake.falls.push(side); },
+    };
+  };
+
+  new App(root2, { exploreFactory, exploreSupportedFn: () => true, arenaFactory }).start();
   check("3D: creation renders", text2().includes("Location RPG"));
   check("3D: begin button exists", click2("#begin-btn"));
   check("3D: adventure shows .explore3d", !!root2.querySelector(".explore3d"));
@@ -439,6 +493,17 @@ if (abilityBtn) {
   const pausesBeforeCombat = fake.pauses;
   fake.cb!.onEncounterZoneEntered();
   check("3D: ring entry opens combat", !!root2.querySelector("#attack-btn"));
+  check("v3: 3D arena mounted in combat", !!root2.querySelector(".arena-wrap .combat3d") && arenaFake.starts === 1);
+  check("v3: arena got a monster", arenaFake.monster.length > 0);
+  // Anchor report positions the floating labels.
+  arenaFake.cb?.onAnchors({ hero: { x: 120, y: 300 }, monster: { x: 280, y: 120 }, heroBody: { x: 120, y: 340 } });
+  check("v3: anchors position hero label",
+    (root2.querySelector<HTMLElement>("#pl-label")?.style.left ?? "") !== "");
+  // Raycast hero tap toggles the wheel; ground tap closes it.
+  arenaFake.cb?.onHeroTap();
+  check("v3: hero tap opens wheel", !(root2.querySelector<HTMLElement>("#wheel-menu")?.hidden ?? true));
+  arenaFake.cb?.onGroundTap();
+  check("v3: ground tap closes wheel", root2.querySelector<HTMLElement>("#wheel-menu")?.hidden === true);
   check("3D: scene paused for combat", fake.pauses > pausesBeforeCombat);
   check("3D: ring deactivated for combat", fake.encounterActive[fake.encounterActive.length - 1] === false);
   check("3D: scene detached during combat", !root2.querySelector(".explore3d"));

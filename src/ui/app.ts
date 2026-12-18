@@ -27,6 +27,12 @@ import {
   type ExploreHandle,
   type HeroLook,
 } from "./explore3d.js";
+import {
+  createCombatArena,
+  type ArenaAnchors,
+  type CombatArenaCallbacks,
+  type CombatArenaHandle,
+} from "./combat3d.js";
 
 /**
  * Test seam: domtest injects a fake explore factory (jsdom has no WebGL,
@@ -36,6 +42,12 @@ import {
 export interface AppOpts {
   exploreFactory?: (cb: ExploreCallbacks, look: HeroLook) => ExploreHandle;
   exploreSupportedFn?: () => boolean;
+  /** Combat v3 arena seam, same idea as exploreFactory (jsdom: no WebGL). */
+  arenaFactory?: (
+    cb: CombatArenaCallbacks,
+    look: HeroLook,
+    monsterName: string,
+  ) => CombatArenaHandle;
 }
 
 /** Game meters per world meter walked in the 3D clearing (6.2 m/s -> ~31). */
@@ -77,6 +89,20 @@ export class App {
   private combatBusy = false;
   /** Monster's HP at the start of the current fight (for bar scaling). */
   private monsterStartHp = 1;
+  /** HP at last bar update, to pop floating heal numbers. */
+  private lastPlHp = 0;
+  /** Battle-map overlay open? (combat v2: map is a toggle, not a resident card) */
+  private mapOpen = false;
+  /** Combat v3: 3D arena handle for the current fight (null = art fallback). */
+  private arena: CombatArenaHandle | null = null;
+  private readonly arenaFactory: NonNullable<AppOpts["arenaFactory"]>;
+  /** Radial wheel menu open over the hero? */
+  private wheelOpen = false;
+  /** Last label anchors from the arena (px in arena wrap), for wheel/pops. */
+  private arenaAnchors: ArenaAnchors | null = null;
+  /** Queued dice popups so multi-attack turns read one roll at a time. */
+  private rollPopQueue: { side: "hero" | "monster"; html: string; cls: string }[] = [];
+  private rollPopTimer = 0;
   /** The tappable battle board for the current fight (null outside combat). */
   private gridMap: GridMap | null = null;
   /**
@@ -124,6 +150,7 @@ export class App {
     this.root = root;
     this.exploreFactory = opts?.exploreFactory ?? createExplore;
     this.exploreSupportedFn = opts?.exploreSupportedFn ?? exploreSupported;
+    this.arenaFactory = opts?.arenaFactory ?? createCombatArena;
     try {
       if (localStorage.getItem(EXPLORE_MODE_KEY) === "2d") this.explorePref = "2d";
     } catch {
@@ -134,8 +161,11 @@ export class App {
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         this.explore?.pause();
+        this.arena?.pause();
       } else if (this.canResumeExplore()) {
         this.explore?.resume();
+      } else if (this.screen === "combat") {
+        this.arena?.resume();
       }
     });
   }
@@ -181,6 +211,7 @@ export class App {
   }
 
   private showCreation(): void {
+    this.disposeArena();
     this.combat = null;
     this.engine = null;
     this.screen = "creation";
@@ -374,6 +405,7 @@ export class App {
 
   private showAdventure(opts?: { keepSceneArt?: boolean }): void {
     if (!this.player || !this.engine) return;
+    this.disposeArena();
     this.setMode("adventure");
     this.screen = "adventure";
     if (!opts?.keepSceneArt) this.sceneArtOverride = null;
@@ -704,12 +736,13 @@ export class App {
       </div>
     `;
     this.root.appendChild(overlay);
-    // The sheet covers the clearing — stop rendering behind it. (In
-    // combat the scene is already paused; pause() is idempotent.)
+    // The sheet covers the scene — stop rendering behind it.
     this.explore?.pause();
+    this.arena?.pause();
     overlay.querySelector("#sheet-back-btn")!.addEventListener("click", () => {
       overlay.remove();
       if (this.canResumeExplore()) this.explore?.resume();
+      else if (this.screen === "combat") this.arena?.resume();
     });
   }
 
@@ -784,6 +817,17 @@ export class App {
 
   // ------------------------------------------------------------------- combat
 
+  /** Release the combat arena's GL context (leaving combat / new hero). */
+  private disposeArena(): void {
+    this.arena?.dispose();
+    this.arena = null;
+    this.wheelOpen = false;
+    this.arenaAnchors = null;
+    this.rollPopQueue = [];
+    if (this.rollPopTimer) window.clearTimeout(this.rollPopTimer);
+    this.rollPopTimer = 0;
+  }
+
   private showCombat(monster: Monster): void {
     if (!this.player) return;
     this.setMode("combat");
@@ -797,6 +841,7 @@ export class App {
       this.explore.setEncounterActive(false);
       this.explore.pause();
     }
+    this.disposeArena();
     const player = this.player;
     this.combat = new Combat(player, monster);
     this.combatBusy = false;
@@ -810,57 +855,166 @@ export class App {
         (a) => `<button class="btn secondary ability-btn" data-ability="${esc(a.id)}">${a.emoji} ${esc(a.name)}</button>`
       )
       .join("");
+    const hasAbility = canBreath || abilities.length > 0;
 
     const monsterArt = MONSTER_ART[monster.name];
     const heroImg = heroArt(player.speciesName, player.className);
 
+    this.lastPlHp = player.hp;
+    this.mapOpen = false;
+    this.wheelOpen = false;
+
+    // Combat v3 (Dec 18, Danny's vision): the fight opens in a meadow
+    // arena like the clearing — hero foreground, monster facing them,
+    // floating HP/AC labels overhead. Tap the hero for the radial wheel
+    // (Attack / Move / Ability / Bag / Flee); attack rolls pop up big.
+    // The v2 ticker log stays under the arena, the map stays a toggle
+    // overlay, and a slim command bar remains as fallback. Without
+    // WebGL the arena is the painted monster art + hero portrait, with
+    // the same labels, wheel, and popups.
+    // Explicit arc angles: Attack on top where the thumb expects it,
+    // Move/Ability upper sides, Bag/Flee lower sides.
+    const wheelSlots: { id: string; icon: string; label: string; angle: number }[] = [
+      { id: "attack", icon: "⚔️", label: "Attack", angle: -90 },
+      { id: "move", icon: "🗺️", label: "Move", angle: -148 },
+      ...(hasAbility ? [{ id: "ability", icon: "✨", label: "Ability", angle: -32 }] : []),
+      { id: "bag", icon: "🎒", label: "Bag", angle: hasAbility ? 168 : -32 },
+      { id: "flee", icon: "🏃", label: "Flee", angle: 12 },
+    ];
+    const wheelButtons = wheelSlots
+      .map((slot) =>
+        `<button class="wheel-btn" data-wheel="${slot.id}" style="--a:${slot.angle}deg" aria-label="${slot.label}"><span class="wheel-icon">${slot.icon}</span><span class="wheel-label">${slot.label}</span></button>`)
+      .join("");
+
     this.root.innerHTML = `
-      <div class="card combatants">
-        <div class="combatant">
-          <div class="combatant-head">
-            ${monsterArt ? `<img class="combatant-art" src="${monsterArt.src}" alt="${esc(monsterArt.alt)}" draggable="false" />` : ""}
-            <div class="combatant-info">
-              <div class="monster-name">👹 ${esc(monster.name)}</div>
-              <div class="bar-label"><span>❤️ Enemy</span><strong id="mon-hp-text">${monster.hp}</strong></div>
-              <div class="hpbar monster"><div id="mon-hp-fill" style="width:100%"></div></div>
-            </div>
+      <div class="arena-wrap" id="arena-wrap">
+        <div id="arena-slot" class="arena-slot">
+          <div class="arena-fallback" id="arena-fallback">
+            ${monsterArt ? `<img class="arena-monster-art combatant-art" src="${monsterArt.src}" alt="${esc(monsterArt.alt)}" draggable="false" />` : ""}
+            <div class="stage-scrim"></div>
+            ${heroImg ? `<button class="arena-hero-tap" id="hero-tap-btn" aria-label="Tap your hero for actions"><img class="arena-hero-art combatant-art" src="${heroImg.src}" alt="${esc(heroImg.alt)}" draggable="false" /></button>` : ""}
           </div>
         </div>
-        <div class="combatant">
-          <div class="combatant-head">
-            ${heroImg ? `<img class="combatant-art" src="${heroImg.src}" alt="${esc(heroImg.alt)}" draggable="false" />` : ""}
-            <div class="combatant-info">
-              <div class="hero-name">${esc(player.name)}</div>
-              <div class="bar-label"><span>❤️ You</span><strong id="pl-hp-text">${player.hp}/${player.maxHp}</strong></div>
-              <div class="hpbar"><div id="pl-hp-fill" style="width:${hpWidth(player.hp, player.maxHp)}"></div></div>
-            </div>
+
+        <div class="float-label monster-label" id="mon-label">
+          <div class="float-top"><span class="float-name">👹 ${esc(monster.name)}</span><span class="ac-chip" title="Armor Class">🛡️ ${monster.ac}</span></div>
+          <div class="float-hp"><div class="hpbar monster"><div id="mon-hp-fill" style="width:100%"></div></div><strong id="mon-hp-text">${monster.hp}</strong></div>
+        </div>
+
+        <div class="float-label hero-label" id="pl-label">
+          <div class="float-top"><span class="float-name">${esc(player.name)} <span class="float-sub">Lv ${player.level}</span></span><span class="ac-chip" title="Armor Class">🛡️ ${player.ac}</span></div>
+          <div class="float-hp"><div class="hpbar"><div id="pl-hp-fill" style="width:${hpWidth(player.hp, player.maxHp)}"></div></div><strong id="pl-hp-text">${player.hp}/${player.maxHp}</strong></div>
+          <div class="float-xp"><div class="hpbar progress"><div id="pl-xp-fill" style="width:${Math.min(100, (player.xp / xpForLevel(player.level)) * 100)}%"></div></div><span id="pl-xp-text">${player.xp}/${xpForLevel(player.level)} XP</span></div>
+        </div>
+
+        <div class="roll-pop" id="roll-pop-mon" aria-hidden="true"></div>
+        <div class="roll-pop" id="roll-pop-pl" aria-hidden="true"></div>
+        <div class="dmg-pop" id="pl-pop" aria-hidden="true"></div>
+
+        <button class="btn secondary btn-small arena-sheet-btn" id="sheet-btn" aria-label="Open character sheet">🧙 Hero</button>
+        <button class="hero-hint" id="hero-hint">👆 Tap your hero</button>
+
+        <div class="wheel-menu" id="wheel-menu" hidden>
+          <div class="wheel-ring"></div>
+          ${wheelButtons}
+        </div>
+
+        <div class="arena-panel" id="ability-panel" hidden>
+          <div class="bar-label map-head"><span>✨ Ability</span><button class="btn secondary btn-small" id="ability-close" aria-label="Close ability menu">✕</button></div>
+          <div class="btn-row wrap">
+            ${canBreath ? `<button class="btn secondary" id="wheel-breath-btn">🐉 Breath Weapon</button>` : ""}
+            ${abilities.map((a) => `<button class="btn secondary wheel-ability-btn" data-ability="${esc(a.id)}">${a.emoji} ${esc(a.name)}</button>`).join("")}
           </div>
+          <p class="hint map-help">${canBreath ? "🐉 Breath: 2d6, once per fight, needs melee range. " : ""}Abilities are once per fight.</p>
+        </div>
+
+        <div class="arena-panel" id="bag-panel" hidden>
+          <div class="bar-label map-head"><span>🎒 Bag</span><button class="btn secondary btn-small" id="bag-close" aria-label="Close bag">✕</button></div>
+          <div class="inv-row"><span>🧪 ${esc(POTION.name)} (swift — drink + attack)</span><strong>× <span id="bag-potions">${player.potions}</span></strong></div>
+          <div class="inv-row"><span>🪙 Gold</span><strong id="bag-gold">${player.gold}</strong></div>
+          <div class="inv-row"><span>🗡️ Weapon</span><strong>${esc(player.weapon)} (1d${player.damageDice})</strong></div>
+          <button class="btn" id="bag-drink-btn" style="margin-top:8px">🧪 Drink potion</button>
         </div>
       </div>
 
-      <div class="card">
-        <div class="bar-label"><span>🗺️ Battle Map</span><button class="btn secondary btn-small" id="sheet-btn" aria-label="Open character sheet">🎒 Hero</button></div>
+      <div id="journal-slot" class="ticker-slot"></div>
+
+      <div class="range-strip">
+        <p class="hint" id="range-hint"></p>
+        <button class="btn secondary btn-small" id="map-toggle" aria-expanded="false">🗺️ Map</button>
+      </div>
+
+      <div id="map-panel" class="map-panel" hidden>
+        <div class="bar-label map-head"><span>🗺️ Battle Map — tap your token, then a glowing square</span><button class="btn secondary btn-small" id="map-close" aria-label="Close battle map">✕</button></div>
         <div id="grid-slot"></div>
-        <p class="hint" id="range-hint" style="text-align:left;margin:6px 0 0"></p>
+        <p class="hint map-help">Moving is free — it never costs your attack.</p>
       </div>
 
-      <div id="journal-slot"></div>
-
-      <div id="combat-controls" class="action-footer">
-        <div class="btn-row">
-          <button class="btn" id="attack-btn">⚔️ Attack</button>
+      <div id="combat-controls" class="action-footer command-bar">
+        ${canBreath || abilityButtons ? `<div class="btn-row wrap">${canBreath ? `<button class="btn secondary" id="breath-btn">🐉 Breath</button>` : ""}${abilityButtons}</div>` : ""}
+        <div class="btn-row command-row">
+          <button class="btn attack-btn" id="attack-btn">⚔️ Attack</button>
+          <button class="btn secondary" id="potion-btn">🧪 (${player.potions})</button>
           <button class="btn secondary" id="wait-btn">⏳ Wait</button>
-          <button class="btn secondary" id="potion-btn">🧪 Potion (${player.potions})</button>
           <button class="btn secondary" id="flee-btn">🏃 Flee</button>
         </div>
-        ${canBreath || abilityButtons ? `<div class="btn-row wrap">${canBreath ? `<button class="btn secondary" id="breath-btn">🐉 Breath</button>` : ""}${abilityButtons}</div>` : ""}
-        <p class="hint combat-help">${canBreath ? "🐉 Breath: 2d6, once per fight. " : ""}🧪 Potion is swift — drink + attack. ⏳ Wait lets it come to you. 🏃 Flee/abilities use your turn.</p>
+        <p class="hint combat-help">👆 Tap your hero for the action wheel. 🧪 Potion is swift. ⏳ Wait lets it come to you.</p>
       </div>
     `;
+
+    // 3D arena when WebGL is available; painted fallback otherwise.
+    if (this.isExploreSupported()) {
+      try {
+        this.arena = this.arenaFactory(
+          {
+            onHeroTap: () => this.setWheelOpen(!this.wheelOpen),
+            onGroundTap: () => this.setWheelOpen(false),
+            onAnchors: (a) => this.positionArenaOverlays(a),
+          },
+          { species: player.speciesName, className: player.className },
+          monster.name,
+        );
+        const slot = this.root.querySelector("#arena-slot")!;
+        slot.innerHTML = "";
+        slot.appendChild(this.arena.element);
+        this.arena.start();
+      } catch {
+        this.arena = null; // fallback art already in place
+      }
+    }
 
     this.journal.element.classList.add("combat-log");
     this.root.querySelector("#journal-slot")!.appendChild(this.journal.element);
     this.root.querySelector("#sheet-btn")!.addEventListener("click", () => this.openSheet());
+    this.root.querySelector("#map-toggle")!.addEventListener("click", () => this.setMapOpen(!this.mapOpen));
+    this.root.querySelector("#map-close")!.addEventListener("click", () => this.setMapOpen(false));
+    this.root.querySelector("#hero-hint")!.addEventListener("click", () => this.setWheelOpen(!this.wheelOpen));
+    const heroTap = this.root.querySelector("#hero-tap-btn");
+    if (heroTap) heroTap.addEventListener("click", () => this.setWheelOpen(!this.wheelOpen));
+
+    // Wheel actions: same handlers as the fallback bar, plus Move/Bag.
+    this.root.querySelectorAll<HTMLButtonElement>("[data-wheel]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const action = btn.dataset["wheel"]!;
+        this.setWheelOpen(false);
+        if (action === "attack") this.onAttack();
+        else if (action === "move") this.setMapOpen(true);
+        else if (action === "flee") this.onFlee();
+        else if (action === "bag") this.setBagOpen(true);
+        else if (action === "ability") this.onWheelAbility();
+      });
+    });
+    this.root.querySelector("#ability-close")!.addEventListener("click", () => this.setAbilityOpen(false));
+    this.root.querySelector("#bag-close")!.addEventListener("click", () => this.setBagOpen(false));
+    this.root.querySelector("#bag-drink-btn")!.addEventListener("click", () => {
+      this.onPotion();
+      this.syncBag();
+    });
+    const wheelBreath = this.root.querySelector("#wheel-breath-btn");
+    if (wheelBreath) wheelBreath.addEventListener("click", () => { this.setAbilityOpen(false); this.onBreath(); });
+    this.root.querySelectorAll<HTMLButtonElement>(".wheel-ability-btn").forEach((btn) => {
+      btn.addEventListener("click", () => { this.setAbilityOpen(false); this.onAbility(btn.dataset["ability"]!); });
+    });
 
     // The battle board: tap your token, then a glowing square, to reposition
     // (up to 3 squares, once per round). Moving never costs your attack.
@@ -879,7 +1033,7 @@ export class App {
 
     // Monster opening turn when it wins initiative.
     if (!this.combat.playerFirst) {
-      this.journal.addMany(this.combat.monsterAttack());
+      this.combatLines(this.combat.monsterAttack());
       if (this.combat.over) {
         this.finishCombat();
         return;
@@ -887,8 +1041,11 @@ export class App {
     }
     this.updateCombatBars();
     // Sync every button: potion-empty, breath-spent, ability-spent, and the
-    // new range gating (a melee hero opens out of range with Attack off).
+    // range gating (a melee hero opens out of range with Attack off).
     this.setCombatButtons(true);
+    // Melee hero opening out of range needs the map first — open it for
+    // them; it closes itself once they're in striking distance.
+    if (!this.combat.playerInRange() && !this.combat.playerRanged()) this.setMapOpen(true);
 
     this.root.querySelector("#attack-btn")!.addEventListener("click", () => this.onAttack());
     this.root.querySelector("#wait-btn")!.addEventListener("click", () => this.onWait());
@@ -899,6 +1056,229 @@ export class App {
     this.root.querySelectorAll<HTMLButtonElement>(".ability-btn").forEach((btn) => {
       btn.addEventListener("click", () => this.onAbility(btn.dataset["ability"]!));
     });
+  }
+
+  /**
+   * Position floating labels + wheel from arena anchor points (3D mode).
+   * Called every frame by the arena; cheap style writes, transform only.
+   */
+  private positionArenaOverlays(a: ArenaAnchors): void {
+    this.arenaAnchors = a;
+    const wrap = this.root.querySelector<HTMLElement>("#arena-wrap");
+    if (!wrap) return;
+    const w = wrap.clientWidth;
+    const h = wrap.clientHeight;
+    const place = (sel: string, x: number, y: number) => {
+      const el = this.root.querySelector<HTMLElement>(sel);
+      if (!el) return;
+      const cx = Math.max(84, Math.min(w - 84, x));
+      const cy = Math.max(58, Math.min(h - 8, y));
+      el.style.left = `${cx}px`;
+      el.style.top = `${cy}px`;
+    };
+    place("#mon-label", a.monster.x, a.monster.y);
+    place("#pl-label", a.hero.x, a.hero.y);
+    if (this.wheelOpen) this.placeWheel(a.heroBody);
+  }
+
+  /** Center the wheel on the hero, clamped inside the arena. */
+  private placeWheel(center?: { x: number; y: number }): void {
+    const wrap = this.root.querySelector<HTMLElement>("#arena-wrap");
+    const wheel = this.root.querySelector<HTMLElement>("#wheel-menu");
+    if (!wrap || !wheel) return;
+    const w = wrap.clientWidth || 400;
+    const h = wrap.clientHeight || 380;
+    const c = center ?? this.arenaAnchors?.heroBody ?? { x: w * 0.32, y: h * 0.66 };
+    const x = Math.max(118, Math.min(w - 118, c.x));
+    const y = Math.max(128, Math.min(h - 40, c.y));
+    wheel.style.left = `${x}px`;
+    wheel.style.top = `${y}px`;
+  }
+
+  private setWheelOpen(open: boolean): void {
+    if (open && (this.combatBusy || !this.combat || this.combat.over)) return;
+    this.wheelOpen = open;
+    const wheel = this.root.querySelector<HTMLElement>("#wheel-menu");
+    if (wheel) {
+      wheel.hidden = !open;
+      if (open) {
+        this.setBagOpen(false);
+        this.setAbilityOpen(false);
+        this.placeWheel();
+        this.setCombatButtons(!this.combatBusy);
+      }
+    }
+    const hint = this.root.querySelector<HTMLElement>("#hero-hint");
+    if (hint) hint.style.opacity = open ? "0" : "";
+    this.root.querySelector("#arena-wrap")?.classList.toggle("wheel-open", open);
+  }
+
+  private setBagOpen(open: boolean): void {
+    const panel = this.root.querySelector<HTMLElement>("#bag-panel");
+    if (panel) panel.hidden = !open;
+    if (open) this.syncBag();
+  }
+
+  private setAbilityOpen(open: boolean): void {
+    const panel = this.root.querySelector<HTMLElement>("#ability-panel");
+    if (panel) panel.hidden = !open;
+    if (open) this.setCombatButtons(!this.combatBusy);
+  }
+
+  /** Wheel Ability: fire directly when there's one choice, else list them. */
+  private onWheelAbility(): void {
+    if (!this.player || !this.combat) return;
+    const canBreath = this.player.speciesName === "Dragonborn" && !this.player.breathWeaponUsed;
+    const abilities = this.player.availableAbilities();
+    if (canBreath && abilities.length === 0) this.onBreath();
+    else if (!canBreath && abilities.length === 1) this.onAbility(abilities[0].id);
+    else this.setAbilityOpen(true);
+  }
+
+  private syncBag(): void {
+    if (!this.player) return;
+    const potions = this.root.querySelector("#bag-potions");
+    const gold = this.root.querySelector("#bag-gold");
+    const drink = this.root.querySelector<HTMLButtonElement>("#bag-drink-btn");
+    if (potions) potions.textContent = `${this.player.potions}`;
+    if (gold) gold.textContent = `${this.player.gold}`;
+    if (drink) drink.disabled = this.player.potions <= 0 || this.combatBusy;
+  }
+
+  /**
+   * Journal combat lines AND stage them: dice popups over the target,
+   * lunge from the attacker, hurt shake on a damaging hit. Mechanics
+   * are untouched — this only reads the lines combat.ts already wrote.
+   */
+  private combatLines(lines: string[]): void {
+    this.journal.addMany(lines);
+    this.stageCombatLines(lines);
+  }
+
+  private stageCombatLines(lines: string[]): void {
+    const text = lines.join("\n");
+    // Hero weapon/spell attack rolls (possibly two: Action Surge etc).
+    const heroRolls = [...text.matchAll(/🎲 Attack Roll: (\d+) \+ (-?\d+)[^\n]*?= (\d+) vs Enemy AC (\d+)/g)];
+    const moonRolls = [...text.matchAll(/🌙 \[Moonbeam\] Attack Roll: (\d+) \+ (-?\d+) = (\d+) vs Enemy AC (\d+)/g)];
+    const enemyRolls = [...text.matchAll(/🎲 Enemy Attack Roll: (\d+) \+ (-?\d+) = (\d+) vs your AC (\d+)/g)];
+    const dealt = [...text.matchAll(/💥 Dealt (\d+) damage/g)].map((m) => +m[1]);
+    const crits = (text.match(/CRITICAL HIT/g) ?? []).length;
+    const heroHits = (text.match(/⚔️ HIT!/g) ?? []).length + crits;
+    const heroMisses = (text.match(/🛡️ MISS!/g) ?? []).length;
+
+    if (heroRolls.length || moonRolls.length) {
+      this.arena?.lunge("hero");
+      const rolls = [...heroRolls, ...moonRolls];
+      rolls.forEach((m, i) => {
+        const crit = +m[1] === 20;
+        const hit = crit || +m[3] >= +m[4];
+        const dmg = hit ? dealt[i] : undefined;
+        this.queueRollPop(
+          "monster",
+          `🎲 <b>${m[1]}</b>${+m[2] >= 0 ? "+" : ""}${m[2]} = <b>${m[3]}</b> vs AC ${m[4]}<br>` +
+            (crit ? `💥 <b>CRIT!</b>` : hit ? `⚔️ <b>HIT!</b>` : `🛡️ <b>MISS</b>`) +
+            (dmg ? ` <span class="pop-dmg-num">-${dmg}</span>` : ""),
+          crit ? "pop-crit" : hit ? "pop-hit" : "pop-miss",
+        );
+      });
+      if (heroHits > 0) window.setTimeout(() => this.arena?.hurt("monster"), 300);
+    } else if (heroMisses > 0) {
+      this.arena?.lunge("hero");
+    }
+
+    // Auto-hit / save-style damage with no attack roll.
+    const special = text.match(
+      /(?:🐉 \[Dragonborn Breath Weapon\] Elemental burst for|✨ \[Magic Missile\] Unerring darts of force strike for|🎭 \[Vicious Mockery\] Your insults cut deep:) (\d+)/,
+    );
+    if (special) {
+      this.arena?.lunge("hero");
+      const icon = text.includes("Breath Weapon") ? "🐉" : text.includes("Magic Missile") ? "✨" : "🎭";
+      this.queueRollPop("monster", `${icon} <span class="pop-dmg-num">-${special[1]}</span>`, "pop-hit");
+      window.setTimeout(() => this.arena?.hurt("monster"), 300);
+    }
+    const moonDmg = text.match(/🌙 Searing moonlight for (\d+)/);
+    if (moonDmg && !moonRolls.length) {
+      this.queueRollPop("monster", `🌙 <span class="pop-dmg-num">-${moonDmg[1]}</span>`, "pop-hit");
+    }
+
+    if (enemyRolls.length) {
+      this.arena?.lunge("monster");
+      const ouch = text.match(/🩸 OUCH! Hits for (\d+) damage/);
+      enemyRolls.forEach((m) => {
+        const hit = +m[3] >= +m[4];
+        this.queueRollPop(
+          "hero",
+          `🎲 <b>${m[1]}</b>+${m[2]} = <b>${m[3]}</b> vs AC ${m[4]}<br>` +
+            (hit ? `🩸 <b>HIT!</b>` : `💨 <b>DODGED!</b>`) +
+            (hit && ouch ? ` <span class="pop-dmg-num">-${ouch[1]}</span>` : ""),
+          hit ? "pop-enemy-hit" : "pop-miss",
+        );
+      });
+      if (ouch) window.setTimeout(() => this.arena?.hurt("hero"), 300);
+    } else if (text.includes("rushes across the battlefield")) {
+      this.arena?.lunge("monster");
+    }
+  }
+
+  /** Show dice popups one at a time so each roll can be read. */
+  private queueRollPop(side: "hero" | "monster", html: string, cls: string): void {
+    this.rollPopQueue.push({ side, html, cls });
+    if (this.rollPopTimer) return;
+    const next = () => {
+      const pop = this.rollPopQueue.shift();
+      if (!pop) {
+        this.rollPopTimer = 0;
+        return;
+      }
+      const el = this.root.querySelector<HTMLElement>(
+        pop.side === "monster" ? "#roll-pop-mon" : "#roll-pop-pl",
+      );
+      if (el) {
+        el.innerHTML = pop.html;
+        el.className = `roll-pop ${pop.cls}`;
+        // Anchor above the target's floating label when we know where it is.
+        const wrap = this.root.querySelector<HTMLElement>("#arena-wrap");
+        const anchor = pop.side === "monster" ? this.arenaAnchors?.monster : this.arenaAnchors?.hero;
+        if (wrap && anchor) {
+          el.style.left = `${Math.max(92, Math.min(wrap.clientWidth - 92, anchor.x))}px`;
+          el.style.top = `${Math.max(8, anchor.y - 118)}px`;
+        } else {
+          el.style.left = pop.side === "monster" ? "64%" : "34%";
+          el.style.top = pop.side === "monster" ? "6%" : "34%";
+        }
+        void el.offsetWidth; // restart animation
+        el.classList.add("show");
+      }
+      this.rollPopTimer = window.setTimeout(next, 1050);
+    };
+    next();
+  }
+
+  /** Show/hide the battle-map overlay (combat v2). */
+  private setMapOpen(open: boolean): void {
+    this.mapOpen = open;
+    const panel = this.root.querySelector<HTMLElement>("#map-panel");
+    if (panel) panel.hidden = !open;
+    const toggle = this.root.querySelector("#map-toggle");
+    if (toggle) toggle.setAttribute("aria-expanded", String(open));
+    if (open) this.gridMap?.render();
+  }
+
+  /** Floating heal number over the hero label. */
+  private popNumber(id: string, text: string, cls: string): void {
+    const el = this.root.querySelector<HTMLElement>(id);
+    if (!el) return;
+    el.textContent = text;
+    el.className = `dmg-pop ${cls}`;
+    const wrap = this.root.querySelector<HTMLElement>("#arena-wrap");
+    const anchor = this.arenaAnchors?.hero;
+    if (wrap && anchor) {
+      el.style.left = `${Math.max(70, Math.min(wrap.clientWidth - 70, anchor.x))}px`;
+      el.style.top = `${Math.max(6, anchor.y - 96)}px`;
+      el.style.right = "auto";
+    }
+    void el.offsetWidth; // restart the animation
+    el.classList.add("show");
   }
 
   private setCombatButtons(enabled: boolean): void {
@@ -923,6 +1303,32 @@ export class App {
         !this.combat || this.combat.player.abilitiesUsed.has(btn.dataset["ability"]!);
       btn.disabled = !enabled || spent;
     });
+    // Wheel + ability-panel buttons mirror the fallback bar.
+    const wheelState: Record<string, boolean> = {
+      attack: enabled,
+      move: enabled,
+      ability: enabled,
+      bag: true,
+      flee: enabled,
+    };
+    if (this.combat && !this.combat.playerInRange()) wheelState["attack"] = false;
+    if (this.player && this.combat) {
+      const breathReady = this.player.speciesName === "Dragonborn" && !this.player.breathWeaponUsed;
+      if (!breathReady && this.player.availableAbilities().length === 0) wheelState["ability"] = false;
+    }
+    this.root.querySelectorAll<HTMLButtonElement>("[data-wheel]").forEach((btn) => {
+      btn.disabled = !wheelState[btn.dataset["wheel"]!];
+    });
+    const wheelBreath = this.root.querySelector<HTMLButtonElement>("#wheel-breath-btn");
+    if (wheelBreath && this.combat) {
+      wheelBreath.disabled = !enabled || this.combat.player.breathWeaponUsed || !this.combat.grid.adjacent();
+    }
+    this.root.querySelectorAll<HTMLButtonElement>(".wheel-ability-btn").forEach((btn) => {
+      const spent = !this.combat || this.combat.player.abilitiesUsed.has(btn.dataset["ability"]!);
+      const outOfRange = !!this.combat && !this.combat.abilityInRange(btn.dataset["ability"]!);
+      btn.disabled = !enabled || spent || outOfRange;
+    });
+    this.syncBag();
     // Range gating: melee weapons, breath, and most abilities need the hero
     // standing next to the monster. Ranged classes strike from anywhere.
     if (this.combat) {
@@ -938,10 +1344,11 @@ export class App {
 
   private onAttack(): void {
     if (this.combatBusy || !this.combat || this.combat.over) return;
+    this.setWheelOpen(false);
     this.combatBusy = true;
     this.setCombatButtons(false);
 
-    this.journal.addMany(this.combat.playerAttack());
+    this.combatLines(this.combat.playerAttack());
     this.updateCombatBars();
 
     if (this.combat.over) {
@@ -960,6 +1367,7 @@ export class App {
    */
   private onWait(): void {
     if (this.combatBusy || !this.combat || this.combat.over) return;
+    this.setWheelOpen(false);
     this.combatBusy = true;
     this.setCombatButtons(false);
 
@@ -973,7 +1381,7 @@ export class App {
     this.combatBusy = true;
     this.setCombatButtons(false);
 
-    this.journal.addMany(this.combat.breathWeapon());
+    this.combatLines(this.combat.breathWeapon());
     this.updateCombatBars();
 
     if (this.combat.over) {
@@ -990,7 +1398,7 @@ export class App {
 
     // Swift action: no turn spent, so the monster doesn't get a move and
     // there's no 700ms delay — just heal and carry on.
-    this.journal.addMany(this.combat.drinkPotion());
+    this.combatLines(this.combat.drinkPotion());
     this.updateCombatBars();
     this.refreshPotionButton();
     this.setCombatButtons(true);
@@ -1004,8 +1412,10 @@ export class App {
     const moved =
       this.combat.grid.player.x !== before.x || this.combat.grid.player.y !== before.y;
     this.updateCombatBars();
-    // A move can bring the monster into range — re-sync the buttons.
+    // A move can bring the monster into range — re-sync the buttons, and
+    // fold the map away so the fight (and the text) gets the screen back.
     this.setCombatButtons(true);
+    if (moved && this.combat.playerInRange()) this.setMapOpen(false);
     return moved;
   }
 
@@ -1017,7 +1427,7 @@ export class App {
 
     // flee() runs the monster's free attack synchronously on failure,
     // so there's no delayed turn afterwards — re-enable right away.
-    this.journal.addMany(this.combat.flee());
+    this.combatLines(this.combat.flee());
     this.updateCombatBars();
 
     if (this.combat.over) {
@@ -1034,7 +1444,7 @@ export class App {
     this.combatBusy = true;
     this.setCombatButtons(false);
 
-    this.journal.addMany(this.combat.useAbility(id));
+    this.combatLines(this.combat.useAbility(id));
     this.updateCombatBars();
     this.setCombatButtons(false); // spent ability stays disabled
 
@@ -1049,14 +1459,14 @@ export class App {
   private refreshPotionButton(): void {
     const btn = this.root.querySelector<HTMLButtonElement>("#potion-btn");
     if (btn && this.player) {
-      btn.textContent = `🧪 Potion (${this.player.potions})`;
+      btn.textContent = `🧪 (${this.player.potions})`;
       if (this.player.potions <= 0) btn.disabled = true;
     }
   }
 
   private afterPlayerTurn(): void {
     if (!this.combat || this.combat.over) return;
-    this.journal.addMany(this.combat.monsterAttack());
+    this.combatLines(this.combat.monsterAttack());
     this.updateCombatBars();
     if (this.combat.over) {
       this.finishCombat();
@@ -1077,6 +1487,14 @@ export class App {
     if (monHpFill) monHpFill.style.width = hpWidth(mon.hp, this.monsterStartHp);
     if (plHpText) plHpText.textContent = `${this.player.hp}/${this.player.maxHp}`;
     if (plHpFill) plHpFill.style.width = hpWidth(this.player.hp, this.player.maxHp);
+    const xpText = this.root.querySelector("#pl-xp-text");
+    const xpFill = this.root.querySelector<HTMLElement>("#pl-xp-fill");
+    if (xpText) xpText.textContent = `${this.player.xp}/${xpForLevel(this.player.level)}`;
+    if (xpFill) xpFill.style.width = `${Math.min(100, (this.player.xp / xpForLevel(this.player.level)) * 100)}%`;
+    // Healing pops green over the hero; damage rides the dice popups.
+    if (this.player.hp > this.lastPlHp) this.popNumber("#pl-pop", `+${this.player.hp - this.lastPlHp} HP`, "pop-heal");
+    this.lastPlHp = this.player.hp;
+    this.syncBag();
 
     // The board re-renders after every action so the tokens (and their HP
     // labels) track the fight, including the monster's chase movement.
@@ -1084,17 +1502,23 @@ export class App {
     const hint = this.root.querySelector("#range-hint");
     if (hint && this.combat) {
       if (!this.combat.playerInRange()) {
-        hint.textContent = "📍 Too far to strike — tap your token, then a glowing square, or ⏳ Wait and let it come to you.";
+        hint.textContent = "📍 Too far to strike — open 🗺️ Map and move in, or ⏳ Wait.";
       } else if (this.combat.playerRanged()) {
         hint.textContent = "🏹 Ranged attacker — you strike from anywhere on the map.";
       } else {
-        hint.textContent = "⚔️ In melee range — tap your token to reposition, or attack!";
+        hint.textContent = "⚔️ In melee range — attack, or 🗺️ Map to reposition.";
       }
     }
   }
 
   private finishCombat(): void {
     if (!this.combat || !this.player) return;
+    this.setMapOpen(false);
+    this.setWheelOpen(false);
+    this.setBagOpen(false);
+    this.setAbilityOpen(false);
+    if (this.combat.playerWon) this.arena?.fall("monster");
+    else if (!this.combat.fled) this.arena?.fall("hero");
     const controls = this.root.querySelector("#combat-controls")!;
 
     if (this.combat.fled) {

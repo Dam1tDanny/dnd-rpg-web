@@ -1125,3 +1125,289 @@ body {
   background: var(--bg2);
   user-select: none;
 }
+
+/* ---------- combat layout v2 (Dec 18 2026) ----------
+   Danny: text box too small, screen crowded; RAID/FF-style staging.
+   Enemy art stage -> ticker log (latest lines, no scrolling to read
+   them) -> hero stage -> FF command bar. Battle map is a toggle
+   overlay that auto-opens when a melee hero is out of range. */
+#app.combat-mode { gap: 8px; }
+.enemy-stage {
+  position: relative; flex: none;
+  height: clamp(150px, 25dvh, 215px);
+  border: 1px solid #5d2a24; border-radius: var(--radius);
+  overflow: hidden; background: var(--bg2);
+}
+.enemy-stage .enemy-art {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center 22%;
+  border: none; border-radius: 0;
+}
+.stage-scrim {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(13,10,20,.55), rgba(13,10,20,0) 38%, rgba(13,10,20,0) 55%, rgba(13,10,20,.88));
+}
+.enemy-top {
+  position: absolute; top: 0; left: 0; right: 0;
+  display: flex; justify-content: space-between; align-items: flex-start;
+  gap: 8px; padding: 10px 12px;
+}
+.enemy-top .monster-name {
+  font-family: Georgia, serif; font-size: 1.45rem; font-weight: 700;
+  color: #ffb4a2; text-shadow: 0 2px 8px rgba(0,0,0,.9);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.stage-sheet-btn { background: rgba(34,26,48,.85); }
+.enemy-hp { position: absolute; left: 12px; right: 12px; bottom: 10px; }
+.enemy-hp .bar-label { color: #e8e0d0; font-size: .95rem; text-shadow: 0 1px 4px #000; }
+.hpbar-big { height: 18px; }
+
+/* Ticker: flexes to fill spare height, always shows the latest ~3
+   lines at full size. History still scrolls inside if wanted. */
+#app.combat-mode .ticker-slot { flex: 1 1 0; min-height: 108px; display: flex; flex-direction: column; }
+#app.combat-mode .ticker-slot .journal.combat-log {
+  flex: 1 1 0; min-height: 0; height: auto;
+  font-size: 1.08rem; line-height: 1.5; padding: 10px 14px;
+}
+.journal.combat-log .journal-line:nth-last-child(2) { color: #e2d7bd; }
+.journal.combat-log .journal-line:last-child { font-weight: 600; }
+
+.hero-stage {
+  position: relative; flex: none; display: flex; gap: 12px; align-items: center;
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: var(--radius); padding: 10px 12px;
+}
+.hero-stage-art { width: 68px; height: 68px; border-radius: 10px; }
+.hero-stage-info { flex: 1; min-width: 0; }
+.hero-stage-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-bottom: 4px; }
+.hero-stage .hero-name {
+  font-family: Georgia, serif; font-size: 1.25rem; color: var(--gold);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.hero-stage-sub { color: var(--muted); font-size: .85rem; white-space: nowrap; }
+.hero-stage .bar-label { margin-bottom: 3px; }
+.xp-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: .8rem; color: var(--muted); }
+.xp-row .xp-bar { flex: 1; height: 8px; }
+
+.range-strip { flex: none; display: flex; gap: 8px; align-items: stretch; }
+.range-strip #range-hint { flex: 1; margin: 0; display: flex; align-items: center; }
+.range-strip #map-toggle { min-height: 44px; padding: 6px 16px; font-size: 1.05rem; }
+
+/* Map overlay: big tappable grid, summoned only when positioning matters. */
+.map-panel {
+  position: fixed; z-index: 40;
+  left: 50%; top: 6dvh; transform: translateX(-50%);
+  width: min(94vw, 480px);
+  background: var(--card); border: 1px solid var(--gold-dim);
+  border-radius: var(--radius); padding: 12px;
+  box-shadow: 0 18px 50px rgba(0,0,0,.65);
+}
+.map-panel[hidden] { display: none; }
+.map-head { align-items: center; font-size: .95rem; color: var(--text); }
+#app.combat-mode .map-panel .battle-grid { width: min(100%, 52dvh); margin: 6px auto; }
+.map-panel .gcell .token { font-size: 1.5rem; }
+.map-panel .gcell .token-hp { font-size: .72rem; }
+.map-help { margin: 4px 0 0; }
+
+/* FF-style command bar: one big Attack, abilities, then Potion/Wait/Flee. */
+.command-bar { display: flex; flex-direction: column; gap: 8px; }
+.command-bar .attack-btn { min-height: 60px; font-size: 1.35rem; }
+.command-bar .command-row .btn { min-height: 52px; font-size: 1.05rem; }
+#app.combat-mode .command-bar .btn-row.wrap { margin-top: 0; }
+.command-bar .combat-help { margin: 0; font-size: .85rem; }
+
+/* Floating damage/heal numbers over the stages. */
+.dmg-pop {
+  position: absolute; right: 18px; top: 34%;
+  font-family: Georgia, serif; font-size: 2.4rem; font-weight: 800;
+  pointer-events: none; opacity: 0; z-index: 5;
+  text-shadow: 0 2px 0 #000, 0 4px 14px rgba(0,0,0,.8);
+}
+.hero-stage .dmg-pop { top: 6px; }
+.dmg-pop.pop-dmg { color: #ff8a70; }
+.dmg-pop.pop-heal { color: #8fd6a4; }
+.dmg-pop.show { animation: dmg-float 1.1s ease-out forwards; }
+@keyframes dmg-float {
+  0% { opacity: 0; transform: translateY(10px) scale(.8); }
+  18% { opacity: 1; transform: translateY(0) scale(1.15); }
+  35% { transform: translateY(-6px) scale(1); }
+  100% { opacity: 0; transform: translateY(-34px) scale(1); }
+}
+
+/* Short screens: shrink stages, protect the ticker + commands. */
+@media (max-height: 640px) {
+  .enemy-stage { height: 128px; }
+  .hero-stage-art { width: 52px; height: 52px; }
+  #app.combat-mode .ticker-slot { min-height: 84px; }
+  .command-bar .attack-btn { min-height: 50px; }
+  .command-bar .combat-help { display: none; }
+}
+
+/* Hero name truncation fix (adventure bar, Danny's Dec 18 screenshot:
+   "Adve..." — name row now flexes, buttons compact). */
+.hero-name-row { flex: 1 1 auto; }
+.hero-bar .hero-name { font-size: 1.08rem; }
+.hero-btns .btn-small { padding: 6px 10px; font-size: .95rem; }
+
+/* ---------- combat v3 (Dec 18 2026): meadow arena + wheel ----------
+   Danny: "Combat opens it looks much like in the meadow. You tap your
+   character then it show a wheel like menu... Attack rolls pop up,
+   floating AC, and HP bars over character and monsters."
+   Arena (3D or painted fallback) -> ticker -> range strip -> slim
+   fallback command bar. Labels/wheel/popups are DOM overlays. */
+.arena-wrap {
+  position: relative; flex: none;
+  height: clamp(330px, 47dvh, 440px);
+  border: 1px solid #4a3a2a; border-radius: var(--radius);
+  overflow: hidden; background: #1a1428;
+}
+.arena-slot, .combat3d, .arena-fallback { position: absolute; inset: 0; }
+.combat3d canvas { width: 100%; height: 100%; }
+.arena-monster-art {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center 22%;
+  border: none; border-radius: 0;
+}
+.arena-hero-tap {
+  position: absolute; left: 6%; bottom: 7%;
+  width: 104px; height: 104px; padding: 0;
+  border: 3px solid var(--gold); border-radius: 50%;
+  overflow: hidden; background: var(--bg2); cursor: pointer;
+  box-shadow: 0 6px 22px rgba(0,0,0,.65);
+}
+.arena-hero-art { width: 100%; height: 100%; object-fit: cover; border: none; border-radius: 0; }
+
+/* Floating HP/AC labels over each combatant. JS positions them from
+   arena anchors in 3D mode; the % defaults below are the fallback. */
+.float-label {
+  position: absolute; z-index: 6; width: 184px;
+  transform: translate(-50%, -100%);
+  background: rgba(20,16,29,.82);
+  border: 1px solid rgba(212,175,55,.45); border-radius: 10px;
+  padding: 5px 8px 6px; pointer-events: none;
+  box-shadow: 0 4px 16px rgba(0,0,0,.55);
+}
+.monster-label { left: 64%; top: 24%; border-color: rgba(255,138,112,.5); }
+.hero-label { left: 30%; top: 62%; }
+.float-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.float-name {
+  font-family: Georgia, serif; font-weight: 700; font-size: .98rem;
+  color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.monster-label .float-name { color: #ffb4a2; }
+.float-sub { color: var(--muted); font-size: .8rem; font-family: inherit; }
+.ac-chip {
+  flex: none; font-size: .85rem; font-weight: 800; color: #cfe3ff;
+  background: rgba(74,90,116,.85); border: 1px solid #8a94a8;
+  border-radius: 999px; padding: 1px 8px;
+}
+.float-hp { display: flex; align-items: center; gap: 7px; margin-top: 3px; }
+.float-hp .hpbar { flex: 1; height: 13px; }
+.float-hp strong { font-size: .92rem; min-width: 34px; text-align: right; }
+.float-xp { display: flex; align-items: center; gap: 7px; margin-top: 4px; font-size: .72rem; color: var(--muted); }
+.float-xp .hpbar { flex: 1; height: 6px; }
+
+/* Dice roll popups: big, readable, over the target. */
+.roll-pop {
+  position: absolute; z-index: 9; transform: translate(-50%, 0);
+  min-width: 150px; text-align: center;
+  font-size: 1.12rem; line-height: 1.35; color: var(--text);
+  background: rgba(20,16,29,.92);
+  border: 2px solid var(--gold-dim); border-radius: 12px;
+  padding: 7px 12px; pointer-events: none; opacity: 0;
+  box-shadow: 0 8px 26px rgba(0,0,0,.7);
+}
+.roll-pop .pop-dmg-num { color: #ff8a70; font-size: 1.5rem; font-weight: 800; }
+.roll-pop.pop-hit { border-color: #d4af37; }
+.roll-pop.pop-crit { border-color: #ffb02e; background: rgba(58,38,8,.94); font-size: 1.25rem; }
+.roll-pop.pop-miss { border-color: #5c5470; color: var(--muted); }
+.roll-pop.pop-enemy-hit { border-color: #c0392b; }
+.roll-pop.show { animation: roll-pop-in 1.05s ease-out forwards; }
+@keyframes roll-pop-in {
+  0% { opacity: 0; transform: translate(-50%, 14px) scale(.82); }
+  16% { opacity: 1; transform: translate(-50%, 0) scale(1.1); }
+  30% { transform: translate(-50%, -4px) scale(1); }
+  78% { opacity: 1; transform: translate(-50%, -12px) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -26px) scale(.98); }
+}
+.arena-wrap .dmg-pop { right: auto; transform: translate(-50%, 0); font-size: 1.7rem; z-index: 9; }
+.arena-wrap .dmg-pop.show { animation: roll-pop-in 1.1s ease-out forwards; }
+
+.arena-sheet-btn {
+  position: absolute; top: 10px; right: 10px; z-index: 8;
+  background: rgba(34,26,48,.88);
+}
+.hero-hint {
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
+  z-index: 8; border: 1px solid rgba(212,175,55,.6); border-radius: 999px;
+  background: rgba(20,16,29,.85); color: var(--gold);
+  font-size: 1rem; font-weight: 700; padding: 8px 18px; cursor: pointer;
+  animation: hint-pulse 1.8s ease-in-out infinite;
+  transition: opacity .18s ease;
+}
+@keyframes hint-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(212,175,55,.45); }
+  50% { box-shadow: 0 0 0 9px rgba(212,175,55,0); }
+}
+
+/* Radial wheel menu around the hero. Buttons fan on an arc via --a. */
+.wheel-menu {
+  position: absolute; z-index: 10; width: 0; height: 0;
+  left: 32%; top: 66%;
+}
+.wheel-menu[hidden] { display: none; }
+.wheel-ring {
+  position: absolute; left: -104px; top: -104px; width: 208px; height: 208px;
+  border: 2px dashed rgba(212,175,55,.55); border-radius: 50%;
+  background: radial-gradient(circle, rgba(20,16,29,0) 52%, rgba(20,16,29,.38) 72%, rgba(20,16,29,0) 100%);
+  pointer-events: none;
+  animation: wheel-in .22s ease-out;
+}
+.wheel-btn {
+  position: absolute; left: -42px; top: -42px;
+  width: 84px; height: 84px; border-radius: 50%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  background: radial-gradient(circle at 50% 32%, #3a2f4d, #221a30 78%);
+  border: 2px solid var(--gold-dim); color: var(--text);
+  font-family: inherit; cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0,0,0,.65);
+  transform: rotate(var(--a)) translateY(-104px) rotate(calc(var(--a) * -1));
+  animation: wheel-btn-in .24s ease-out;
+}
+.wheel-btn:active { border-color: var(--gold); background: radial-gradient(circle at 50% 32%, #57452a, #2e2415 78%); }
+.wheel-btn:disabled { opacity: .42; filter: grayscale(.7); }
+.wheel-icon { font-size: 1.65rem; line-height: 1; }
+.wheel-label { font-size: .86rem; font-weight: 800; letter-spacing: .02em; }
+@keyframes wheel-in { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: scale(1); } }
+@keyframes wheel-btn-in {
+  from { opacity: 0; transform: rotate(var(--a)) translateY(-40px) rotate(calc(var(--a) * -1)) scale(.6); }
+  to { opacity: 1; transform: rotate(var(--a)) translateY(-104px) rotate(calc(var(--a) * -1)) scale(1); }
+}
+
+/* Bag / ability panels inside the arena. */
+.arena-panel {
+  position: absolute; z-index: 11; left: 50%; bottom: 12px;
+  transform: translateX(-50%);
+  width: min(92%, 380px);
+  background: rgba(34,26,48,.97); border: 1px solid var(--gold-dim);
+  border-radius: var(--radius); padding: 12px;
+  box-shadow: 0 16px 44px rgba(0,0,0,.7);
+}
+.arena-panel[hidden] { display: none; }
+.arena-panel .btn { width: 100%; }
+.arena-panel .btn-row.wrap .btn { width: auto; flex: 1; }
+
+/* Ticker + fallback bar, tightened so the arena gets the height. */
+#app.combat-mode .ticker-slot { min-height: 92px; }
+.command-bar .command-row .attack-btn { flex: 1.7; min-height: 56px; font-size: 1.25rem; }
+.command-bar .command-row .btn { min-height: 56px; }
+
+@media (max-height: 700px) {
+  .arena-wrap { height: clamp(280px, 42dvh, 360px); }
+  #app.combat-mode .ticker-slot { min-height: 76px; }
+  .float-label { width: 150px; }
+  .wheel-btn { width: 76px; height: 76px; left: -38px; top: -38px; transform: rotate(var(--a)) translateY(-92px) rotate(calc(var(--a) * -1)); }
+  .wheel-ring { left: -92px; top: -92px; width: 184px; height: 184px; }
+}
+.arena-wrap.wheel-open .hero-label { opacity: .25; }
+.float-label { transition: opacity .18s ease; }
