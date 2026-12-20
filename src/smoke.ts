@@ -377,6 +377,51 @@ check("60 walks ran without crashing", !crashed);
 check("encounters actually triggered", encounters > 0);
 check("environmental events actually triggered", events > 0);
 
+// --- Structured event presentation (Dec 19 playtest: trapped chests and
+// rune encounters resolved as journal text only and could pass unnoticed).
+// Every environmental event must surface on WalkResult.event with modal
+// copy and before/after numbers that match the hero's actual state.
+{
+  setSeed(20261219);
+  const seer = new Character("Seer", "Human", "Fighter");
+  const eng = new AdventureEngine(seer);
+  const kinds = new Set<string>();
+  let structured = 0;
+  let consistent = true;
+  for (let i = 0; i < 600 && kinds.size < 3; i++) {
+    const hpB = seer.hp;
+    const goldB = seer.gold;
+    seer.hp = seer.maxHp; // stay alive; snapshots below use post-top-up state
+    const hpSnap = seer.hp;
+    const r = eng.walk(80);
+    if (r.monster) {
+      const combat = new Combat(seer, r.monster);
+      combat.start();
+      if (!combat.playerFirst) combat.monsterAttack();
+      let guard = 0;
+      while (!combat.over && guard++ < 200) {
+        closeAndStrike(combat);
+        if (!combat.over) combat.monsterAttack();
+      }
+      if (combat.playerWon) combat.victoryLines();
+      if (r.event) consistent = false; // a walk is an event OR a monster
+      continue;
+    }
+    if (!r.event) continue;
+    structured++;
+    kinds.add(r.event.kind);
+    if (!r.event.title || !r.event.description || !r.event.outcome) consistent = false;
+    if (r.event.hpBefore !== hpSnap || r.event.goldBefore !== goldB) consistent = false;
+    if (r.event.hpAfter !== seer.hp || r.event.goldAfter !== seer.gold) consistent = false;
+    if (r.event.kind === "trapped_chest" && r.event.tone === "harm" && !(r.event.hpAfter < r.event.hpBefore)) consistent = false;
+    if (r.event.kind === "trapped_chest" && r.event.tone === "benefit" && !(r.event.goldAfter > r.event.goldBefore)) consistent = false;
+    if (r.event.kind === "mysterious_fountain" && r.event.tone === "benefit" && r.event.hpAfter !== seer.maxHp) consistent = false;
+    void hpB;
+  }
+  check("all three event kinds surface structured WalkEvent data", kinds.size === 3);
+  check("event modal data matches actual HP/gold before and after", consistent && structured >= 3);
+}
+
 // --- Death by walk-event damage (Dec 17 playtest: HP hit -11/8 and the
 // hero kept walking). Overkill floors at 0, Half-Orc endurance still
 // saves once, and the engine reports the death + refuses further walks.

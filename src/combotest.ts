@@ -30,8 +30,16 @@ import { setSeed } from "./game/rng.js";
 import { Character } from "./game/character.js";
 import { Combat } from "./game/combat.js";
 import { SPECIES_REGISTRY, CLASS_REGISTRY, ENCOUNTER_TABLES, type Monster } from "./game/registries.js";
-import { chebyshev } from "./game/grid.js";
+import { chebyshev, BattleGrid, PLAYER_MOVE, type Pos } from "./game/grid.js";
 import { App } from "./ui/app.js";
+import {
+  fitCombatCamera,
+  pickClampedDestination,
+  gridToWorld,
+  type CombatArenaCallbacks,
+  type CombatArenaHandle,
+} from "./ui/combat3d.js";
+import type { ExploreCallbacks, ExploreHandle } from "./ui/explore3d.js";
 import { SPECIES_ART, CLASS_ART, MONSTER_ART } from "./ui/art.js";
 import { buildHeroAvatar } from "./ui/avatar3d.js";
 import { buildMonsterAvatar } from "./ui/monster3d.js";
@@ -54,6 +62,7 @@ const MONSTERS = ENCOUNTER_TABLES["Forest"].map((m) => m.name);
 
 const failures: string[] = [];
 const notes: string[] = [];
+let round2Failures = -1;
 function fail(where: string, what: string): void {
   failures.push(`[${where}] ${what}`);
 }
@@ -256,6 +265,228 @@ function builderChecks(): void {
   }
 }
 
+// ------------------------------------- layer 4: combat fix round 2 (Dec 19)
+//
+// Danny's phone playtest against a Goblin: (1) the fixed combat camera
+// staged the hero at the right edge, partly cut off, move ring mostly
+// off-screen; (2) Move-mode ground taps beyond range were rejected
+// outright (journal line only), and taps near the hero raycast through
+// the fat invisible hero-hit cylinder and silently cancelled move mode.
+// These checks pin the fixes: the fitted-camera solver's NDC margins,
+// the clamped-destination picker, and a real App playthrough where a
+// tap ON the monster (illegal cell, beyond one move) still walks the
+// hero closer with markers + journal feedback.
+
+function framingChecks(): void {
+  const where = "framing";
+  const aspects = [0.5, 0.62, 0.85, 1.0, 1.6];
+  // labelHeight/ring values as combat3d computes them (builder height x
+  // the arena's per-monster scale; Owlbear gets the wide ring).
+  const monsters = [
+    { name: "Goblin Scout", labelH: 1.95 * 1.3, ringR: 1.1 },
+    { name: "Dire Wolf", labelH: 1.85 * 1.22, ringR: 1.1 },
+    { name: "Owlbear", labelH: 3.65 * 1.05, ringR: 1.5 },
+  ];
+  const scenarios: { name: string; hero: Pos; monster: Pos }[] = [
+    { name: "fight start", hero: { x: 3, y: 6 }, monster: { x: 3, y: 0 } },
+    { name: "adjacent", hero: { x: 3, y: 1 }, monster: { x: 3, y: 0 } },
+    { name: "far corners", hero: { x: 0, y: 7 }, monster: { x: 7, y: 0 } },
+    { name: "swapped corners", hero: { x: 7, y: 7 }, monster: { x: 0, y: 0 } },
+    { name: "mid-field", hero: { x: 5, y: 4 }, monster: { x: 2, y: 2 } },
+  ];
+  let combos = 0;
+  for (const m of monsters) {
+    for (const s of scenarios) {
+      for (const aspect of aspects) {
+        for (const moveMode of [false, true]) {
+          combos++;
+          const fit = fitCombatCamera(gridToWorld(s.hero), gridToWorld(s.monster), {
+            aspect, moveMode, monsterLabelHeight: m.labelH, monsterRingRadius: m.ringR,
+          });
+          const tag = `${where} ${m.name}/${s.name}/aspect ${aspect}/move ${moveMode}`;
+          if (!(fit.distance >= 5.6 && fit.distance <= 31.4)) {
+            fail(tag, `distance out of solver bounds: ${fit.distance.toFixed(2)}`);
+          }
+          for (const p of fit.points) {
+            if (p.hard) {
+              if (Math.abs(p.ndcX) > 0.85 || p.ndcY > 0.89 || p.ndcY < -0.91) {
+                fail(tag, `hard point ${p.name} outside margin: ndc (${p.ndcX.toFixed(2)}, ${p.ndcY.toFixed(2)})`);
+              }
+            } else if (Math.abs(p.ndcX) > 0.95 || p.ndcY > 0.97 || p.ndcY < -0.96) {
+              fail(tag, `label anchor ${p.name} outside frame: ndc (${p.ndcX.toFixed(2)}, ${p.ndcY.toFixed(2)})`);
+            }
+          }
+        }
+      }
+    }
+  }
+  console.log(`  framing: ${combos} monster/scenario/aspect/move-mode fits asserted`);
+  // Regression vs the old fixed camera (offset length ~7.27 from its
+  // look target): on a tall portrait screen the fitted camera must sit
+  // clearly FARTHER out at fight start, and move mode (whole move ring
+  // in frame) must pull it farther out than the plain staging.
+  const startHero = gridToWorld({ x: 3, y: 6 });
+  const startMon = gridToWorld({ x: 3, y: 0 });
+  const tall = fitCombatCamera(startHero, startMon, { aspect: 0.5, monsterLabelHeight: 2.54, monsterRingRadius: 1.1 });
+  if (!(tall.distance > 9)) fail(where, `portrait fight-start distance ${tall.distance.toFixed(2)}, expected > 9 (zoomed out)`);
+  const plain = fitCombatCamera(startHero, startMon, { aspect: 1.0, monsterLabelHeight: 2.54, monsterRingRadius: 1.1 });
+  const moving = fitCombatCamera(startHero, startMon, { aspect: 1.0, moveMode: true, monsterLabelHeight: 2.54, monsterRingRadius: 1.1 });
+  if (!(moving.distance > plain.distance)) {
+    fail(where, `move mode did not pull the camera back (${plain.distance.toFixed(2)} -> ${moving.distance.toFixed(2)})`);
+  }
+}
+
+function clampChecks(): void {
+  const where = "clamp";
+  const grid = new BattleGrid(); // player (3,6), monster (3,0)
+  const dests = grid.playerReachable();
+  const startW = gridToWorld(grid.player);
+  const monW = gridToWorld(grid.monster);
+  const distW = (c: Pos) => {
+    const w = gridToWorld(c);
+    return Math.hypot(w.x - monW.x, w.z - monW.z);
+  };
+  // Tap exactly on the monster: occupied cell, 6 away — must clamp to
+  // the world-closest legal cell, closing real distance.
+  const picked = pickClampedDestination(dests, monW);
+  if (!picked) fail(where, "tap on monster returned no destination");
+  else {
+    if (picked.x === grid.monster.x && picked.y === grid.monster.y) fail(where, "picked the monster's own cell");
+    if (chebyshev(picked, grid.player) > PLAYER_MOVE) fail(where, "picked cell beyond PLAYER_MOVE");
+    if (!(distW(picked) < Math.hypot(startW.x - monW.x, startW.z - monW.z))) {
+      fail(where, "picked cell does not close distance to the tap");
+    }
+    for (const d of dests) {
+      if (distW(d) < distW(picked) - 1e-9) { fail(where, `picked ${JSON.stringify(picked)} but ${JSON.stringify(d)} is closer to the tap`); break; }
+    }
+  }
+  // Tap far off the board: still the argmin legal cell, never null.
+  const far = pickClampedDestination(dests, { x: 30, z: -30 });
+  if (!far) fail(where, "far off-board tap returned no destination");
+  else {
+    const farDist = (c: Pos) => {
+      const w = gridToWorld(c);
+      return Math.hypot(w.x - 30, w.z + 30);
+    };
+    for (const d of dests) {
+      if (farDist(d) < farDist(far) - 1e-9) { fail(where, "far tap did not pick the argmin cell"); break; }
+    }
+  }
+  if (pickClampedDestination([], monW) !== null) fail(where, "empty destinations should return null");
+}
+
+/** Real-App proof: a beyond-range tap in move mode moves the hero. */
+async function clampedTapUiCheck(): Promise<void> {
+  const where = "clamp-ui";
+  setSeed(424242);
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const exploreFake = { cb: null as ExploreCallbacks | null };
+  const exploreFactory = (cb: ExploreCallbacks): ExploreHandle => {
+    exploreFake.cb = cb;
+    const element = document.createElement("div");
+    element.className = "explore3d";
+    return {
+      element,
+      start: () => {}, pause: () => {}, resume: () => {}, dispose: () => {},
+      setEncounterActive: () => {}, highlightEvent: () => {}, toast: () => {},
+      setHudDistance: () => {},
+    };
+  };
+  const arenaFake = { cb: null as CombatArenaCallbacks | null };
+  const markers: { point: { x: number; z: number }; kind: string }[] = [];
+  const syncs: { inMelee?: boolean }[] = [];
+  const arenaFactory = (cb: CombatArenaCallbacks): CombatArenaHandle => {
+    arenaFake.cb = cb;
+    const element = document.createElement("div");
+    element.className = "combat3d";
+    return {
+      element,
+      start: () => {}, pause: () => {}, resume: () => {}, dispose: () => {},
+      lunge: () => {}, hurt: () => {}, fall: () => {},
+      syncPositions: (_h, _m, opts) => { syncs.push({ inMelee: opts?.inMelee }); },
+      setMoveMode: () => {},
+      tapMarker: (point, kind) => { markers.push({ point, kind }); },
+    };
+  };
+  try {
+    const app = new App(root, { exploreFactory, exploreSupportedFn: () => true, arenaFactory });
+    app.start();
+    root.querySelector<HTMLElement>('[data-species="Human"]')?.click();
+    root.querySelector<HTMLElement>('[data-class="Fighter"]')?.click();
+    root.querySelector<HTMLElement>("#begin-btn")?.click();
+    const faceBtn = () => root.querySelector<HTMLButtonElement>("#face-btn");
+    let guard = 0;
+    while (guard++ < 80) {
+      if (root.querySelector("#event-continue-btn")) {
+        root.querySelector<HTMLElement>("#event-continue-btn")!.click();
+        await sleep(5);
+        continue;
+      }
+      if (root.querySelector("#retry-btn")) {
+        root.querySelector<HTMLElement>("#retry-btn")!.click();
+        root.querySelector<HTMLElement>("#begin-btn")?.click();
+        await sleep(5);
+        continue;
+      }
+      if (faceBtn() && !faceBtn()!.disabled) break;
+      exploreFake.cb?.onDistance(20);
+      await sleep(5);
+    }
+    if (!faceBtn() || faceBtn()!.disabled) { fail(where, "no monster pending after walking"); return; }
+    exploreFake.cb?.onEncounterZoneEntered();
+    await sleep(10);
+    const combat = (app as unknown as { combat: Combat | null }).combat;
+    if (!combat) { fail(where, "combat did not start"); return; }
+    const bannerHidden = () =>
+      (root.querySelector<HTMLElement>("#move-banner")?.hidden ?? true) !== false;
+    if (bannerHidden()) {
+      root.querySelector<HTMLElement>("#move-btn")?.click();
+      await sleep(10);
+    }
+    if (bannerHidden()) { fail(where, "move mode did not engage"); return; }
+    if (!root.querySelector("#arena-wrap")?.classList.contains("move-active")) {
+      fail(where, "arena-wrap missing .move-active during move mode");
+    }
+    const before = { ...combat.grid.player };
+    const monW = gridToWorld(combat.grid.monster);
+    const beforeW = gridToWorld(before);
+    const distBefore = Math.hypot(beforeW.x - monW.x, beforeW.z - monW.z);
+    // The Danny tap: right on the monster — an illegal cell, and at
+    // fight start farther than one move. Old code: journal line only.
+    arenaFake.cb?.onGroundTap({ x: monW.x, z: monW.z });
+    await sleep(10);
+    const after = combat.grid.player;
+    if (after.x === before.x && after.y === before.y) {
+      fail(where, "hero did not move on a beyond-range tap");
+      return;
+    }
+    const afterW = gridToWorld(after);
+    const distAfter = Math.hypot(afterW.x - monW.x, afterW.z - monW.z);
+    if (!(distAfter < distBefore)) {
+      fail(where, `hero did not close distance (${distBefore.toFixed(2)} -> ${distAfter.toFixed(2)})`);
+    }
+    const clampedMark = markers.find((mk) => mk.kind === "clamped");
+    if (!clampedMark) fail(where, "no amber clamped marker recorded");
+    else if (Math.abs(clampedMark.point.x - afterW.x) > 0.01 || Math.abs(clampedMark.point.z - afterW.z) > 0.01) {
+      fail(where, "clamped marker is not at the hero's destination");
+    }
+    if (!markers.some((mk) => mk.kind === "denied")) fail(where, "no red raw-tap marker recorded");
+    if (!(root.textContent ?? "").includes("walked as close as you could")) {
+      fail(where, "clamped-move journal line missing");
+    }
+    const lastSync = syncs[syncs.length - 1];
+    if (lastSync && lastSync.inMelee !== combat.grid.adjacent()) {
+      fail(where, "reach-ring inMelee out of sync after the clamped move");
+    }
+    console.log("  clamp-ui: beyond-range tap clamped, hero closed distance, markers + journal verified");
+  } catch (e) {
+    fail(where, `threw: ${(e as Error).message}`);
+  } finally {
+    root.remove();
+  }
+}
+
 // ---------------------------------------------------------- layer 3: UI
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -309,6 +540,13 @@ async function uiCombo(species: string, cls: string, comboIdx: number): Promise<
       const walkToCombat = async (): Promise<boolean> => {
         let walks = 0;
         while (!q("#attack-btn") && !q("#retry-btn") && walks < 100) {
+          // Event modal (Dec 19): walking is blocked until Continue —
+          // dismiss it like a player would, then keep walking.
+          if (q("#event-overlay")) {
+            if (!click("#event-continue-btn")) return false;
+            await sleep(5);
+            continue;
+          }
           if (!click("#walk-btn")) return false;
           walks++;
           await sleep(5);
@@ -498,6 +736,14 @@ async function main(): Promise<void> {
   builderChecks();
   console.log(`  builder failures so far: ${failures.length}`);
 
+  console.log("--- layer 4: combat fix round 2 (camera fit + clamped moves) ---");
+  const failuresBeforeRound2 = failures.length;
+  framingChecks();
+  clampChecks();
+  await clampedTapUiCheck();
+  round2Failures = failures.length - failuresBeforeRound2;
+  console.log(`  round-2 failures: ${round2Failures}`);
+
   console.log("--- layer 3: UI matrix (108 jsdom playthroughs) ---");
   const uiResults = new Map<string, UiResult>();
   idx = 0;
@@ -527,6 +773,7 @@ async function main(): Promise<void> {
   }
   lines.push(`- Builders: 108 hero avatars + 3 monster avatars built headlessly; all portraits verified as inlined webp data.`);
   lines.push(`- UI matrix: ${uiPass}/108 combos passed a full jsdom playthrough (creation → adventure → combat A fought to the end → combat B wait + flee).`);
+  lines.push(`- Round-2 combat fix (Dec 19): fitted-camera NDC margins asserted for 3 monsters x 5 position scenarios x 5 aspects x move on/off; clamped-destination picker unit checks; real-App beyond-range tap test. Round-2 failures: ${round2Failures}.`);
   lines.push(`- Total failures: ${failures.length}`);
   lines.push("");
   lines.push("## UI matrix (per combo)");

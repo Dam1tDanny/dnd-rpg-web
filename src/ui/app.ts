@@ -3,7 +3,7 @@
 // like the Python console's scrolling transcript — that moves between screens.
 
 import { Character } from "../game/character.js";
-import { AdventureEngine } from "../game/engine.js";
+import { AdventureEngine, type WalkEvent } from "../game/engine.js";
 import { Combat } from "../game/combat.js";
 import { CLASS_REGISTRY, POTION, SPECIES_REGISTRY, xpForLevel, type Monster } from "../game/registries.js";
 import { randint } from "../game/rng.js";
@@ -14,6 +14,7 @@ import {
   SPECIES_ART,
   heroArt,
   MONSTER_ART,
+  EVENT_ART,
   eventArtForLines,
   eventKindForLines,
   locationArt,
@@ -30,6 +31,7 @@ import {
   createCombatArena,
   gridToWorld,
   worldToGrid,
+  pickClampedDestination,
   type ArenaAnchors,
   type CombatArenaCallbacks,
   type CombatArenaHandle,
@@ -91,6 +93,19 @@ function classChipHtml(species: string, className: string, size: "sm" | "md" | "
   return `<img class="class-chip ${size}" src="${cls.src}" alt="${esc(className)}" title="${esc(className)}" draggable="false" />`;
 }
 
+/**
+ * Event-modal glyph per tone (inline SVG, no emoji): warning triangle
+ * for harm, a four-point ward star for benefit, a plain diamond marker
+ * for neutral.
+ */
+function eventGlyphSvg(tone: WalkEvent["tone"]): string {
+  if (tone === "harm")
+    return `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 6 L45 40 L3 40 Z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><path d="M24 17 V29" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><circle cx="24" cy="35" r="2.6" fill="currentColor"/></svg>`;
+  if (tone === "benefit")
+    return `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 C26 14 30 18 45 24 C30 30 26 34 24 45 C22 34 18 30 3 24 C18 18 22 14 24 3 Z" fill="currentColor"/></svg>`;
+  return `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5 L43 24 L24 43 L5 24 Z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><circle cx="24" cy="24" r="3" fill="currentColor"/></svg>`;
+}
+
 function hpWidth(hp: number, maxHp: number): string {
   return `${Math.max(0, Math.min(100, (hp / maxHp) * 100))}%`;
 }
@@ -131,6 +146,15 @@ export class App {
    * 2D mode only — in 3D the event prop glows in the scene instead.
    */
   private sceneArtOverride: ArtImage | null = null;
+  /**
+   * Environmental-event modal (Dec 19 playtest fix): an event used to be
+   * journal text only and could resolve unnoticed. Now it blocks on a
+   * centered modal until Continue is tapped; while it's open, walking is
+   * paused and 3D distance accrual is discarded, like a pending monster.
+   */
+  private eventModalOpen = false;
+  /** Runs after the event modal is dismissed (e.g. the defeat panel). */
+  private afterEventModal: (() => void) | null = null;
 
   // ---- 3D exploration state ----
   private readonly exploreFactory: (cb: ExploreCallbacks, look: HeroLook) => ExploreHandle;
@@ -197,7 +221,8 @@ export class App {
       this.screen === "adventure" &&
       this.exploreMode === "3d" &&
       !this.root.querySelector("#sheet-overlay") &&
-      !this.root.querySelector("#menu-overlay")
+      !this.root.querySelector("#menu-overlay") &&
+      !this.root.querySelector("#event-overlay")
     );
   }
 
@@ -423,6 +448,10 @@ export class App {
 
   private showAdventure(opts?: { keepSceneArt?: boolean }): void {
     if (!this.player || !this.engine) return;
+    // A re-render wipes any event overlay with the old DOM; never let
+    // a stale modal flag block walking on the fresh screen.
+    this.eventModalOpen = false;
+    this.afterEventModal = null;
     this.disposeArena();
     this.setMode("adventure");
     this.screen = "adventure";
@@ -512,7 +541,11 @@ export class App {
     const walkBtn = this.root.querySelector("#walk-btn");
     if (walkBtn) {
       walkBtn.addEventListener("click", () => {
-        const { lines, monster, playerDied } = engine.walk(randint(40, 90));
+        // The event modal blocks the screen until Continue — walk taps
+        // behind it do nothing (the overlay covers them in a browser;
+        // this guard keeps the same rule headless).
+        if (this.eventModalOpen) return;
+        const { lines, monster, playerDied, event } = engine.walk(randint(40, 90));
         // An environmental event swaps the backdrop to its illustration
         // until the next walk; otherwise the backdrop tracks distance
         // (forest trail, then deep forest past 600m). 2D mode only —
@@ -520,7 +553,11 @@ export class App {
         this.sceneArtOverride = eventArtForLines(lines);
         this.journal.addMany(lines);
         this.updateAdventureBars();
-        if (playerDied) this.showAdventureDefeat();
+        if (event) {
+          // Events present as a modal first; death (or anything else
+          // queued behind it) waits for the Continue tap.
+          this.showEventModal(event, playerDied ? () => this.showAdventureDefeat() : undefined);
+        } else if (playerDied) this.showAdventureDefeat();
         else if (monster) this.showCombat(monster);
       });
     }
@@ -592,11 +629,12 @@ export class App {
     if (!this.engine || !this.explore) return;
     if (this.screen !== "adventure" || this.exploreMode !== "3d") return;
 
-    if (this.pendingMonster) {
-      // Discard accrual while a monster waits in the ring: banking it
-      // would fire the next trigger the instant combat ends, and the
-      // player is meant to face this one first. HUD/checkpoint display
-      // still refresh so the readout never looks frozen.
+    if (this.pendingMonster || this.eventModalOpen) {
+      // Discard accrual while a monster waits in the ring (banking it
+      // would fire the next trigger the instant combat ends) or while
+      // an event modal is up (walking is paused until Continue).
+      // HUD/checkpoint display still refresh so the readout never
+      // looks frozen.
       this.syncExploreHud();
       return;
     }
@@ -605,12 +643,29 @@ export class App {
     if (this.distanceAccumulator >= EXPLORE_WALK_CHUNK) {
       const meters = Math.round(this.distanceAccumulator);
       this.distanceAccumulator = 0;
-      const { lines, monster, playerDied } = this.engine.walk(meters);
+      const { lines, monster, playerDied, event } = this.engine.walk(meters);
       this.journal.addMany(lines.filter((l) => !l.startsWith("👟 Walked")));
       // Checkpoint first, so a monster/event toast from the same chunk
       // lands on top of it instead of being overwritten by it.
       this.toastCheckpointIfCrossed();
-      if (playerDied) {
+      if (event) {
+        // The modal is the presentation now (it replaced the small
+        // descriptive toast, which was easy to miss); the prop still
+        // glows in the scene behind it. A killing event shows its
+        // modal first — the defeat panel waits for Continue.
+        const kind = eventKindForLines(lines);
+        if (kind) this.explore.highlightEvent(kind);
+        this.showEventModal(
+          event,
+          playerDied
+            ? () => {
+                this.pendingMonster = null;
+                this.explore?.setEncounterActive(false);
+                this.showAdventureDefeat();
+              }
+            : undefined
+        );
+      } else if (playerDied) {
         this.pendingMonster = null;
         this.explore.setEncounterActive(false);
         this.showAdventureDefeat();
@@ -707,6 +762,102 @@ export class App {
       if (sceneImg.getAttribute("src") !== scene.src) sceneImg.src = scene.src;
       sceneImg.alt = scene.alt;
     }
+  }
+
+  /**
+   * Present a walk event as a blocking modal (Dec 19 playtest fix).
+   * The outcome has already been applied by the engine; the modal is
+   * the primary presentation — art, title, check, and the concrete
+   * before -> after numbers in large type — and nothing moves until
+   * Continue is tapped. The journal keeps the detailed lines.
+   * `after` runs on dismissal (the defeat panel, when the event killed).
+   */
+  private showEventModal(event: WalkEvent, after?: () => void): void {
+    if (!this.player) return;
+    this.eventModalOpen = true;
+    this.afterEventModal = after ?? null;
+    // Freeze the clearing behind the modal; Continue resumes it.
+    this.explore?.pause();
+    this.flashEventTone(event.tone);
+
+    const art = EVENT_ART[event.kind];
+    const hpDelta = event.hpAfter - event.hpBefore;
+    const goldDelta = event.goldAfter - event.goldBefore;
+    const rows: string[] = [];
+    if (hpDelta < 0)
+      rows.push(
+        `<div class="event-outcome-row harm"><span class="event-outcome-delta">−${-hpDelta} HP</span><span class="event-outcome-range">HP ${event.hpBefore} → ${event.hpAfter}</span></div>`
+      );
+    else if (hpDelta > 0)
+      rows.push(
+        `<div class="event-outcome-row benefit"><span class="event-outcome-delta">+${hpDelta} HP</span><span class="event-outcome-range">HP ${event.hpBefore} → ${event.hpAfter}</span></div>`
+      );
+    else if (event.tone === "harm")
+      rows.push(
+        `<div class="event-outcome-row neutral"><span class="event-outcome-note">Your defenses soaked it — no HP lost.</span></div>`
+      );
+    if (goldDelta > 0)
+      rows.push(
+        `<div class="event-outcome-row gold"><span class="event-outcome-delta">+${goldDelta} gold</span><span class="event-outcome-range">Gold ${event.goldBefore} → ${event.goldAfter}</span></div>`
+      );
+    if (event.kind === "ancient_runes" && event.tone === "benefit")
+      rows.push(
+        `<div class="event-outcome-row benefit"><span class="event-outcome-note">Ward of protection gained</span></div>`
+      );
+    if (event.kind === "mysterious_fountain" && event.tone === "benefit" && hpDelta === 0)
+      rows.push(
+        `<div class="event-outcome-row benefit"><span class="event-outcome-note">Already at full health</span></div>`
+      );
+    // Every modal carries at least one big outcome row — a neutral
+    // event (failed runes, murky fountain) states its no-effect plainly
+    // instead of leaving the numbers area empty.
+    if (rows.length === 0)
+      rows.push(
+        `<div class="event-outcome-row neutral"><span class="event-outcome-note">No effect — HP and gold unchanged</span></div>`
+      );
+
+    const overlay = document.createElement("div");
+    overlay.id = "event-overlay";
+    overlay.className = `tone-${event.tone}`;
+    overlay.innerHTML = `
+      <div class="event-card" role="dialog" aria-modal="true" aria-label="${esc(event.title)}">
+        ${art ? `<img class="event-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />` : ""}
+        <div class="event-glyph tone-${event.tone}">${eventGlyphSvg(event.tone)}</div>
+        <h2 class="event-title">${esc(event.title)}</h2>
+        <p class="event-desc">${esc(event.description)}</p>
+        ${event.checkLine ? `<p class="event-check">${esc(event.checkLine)}</p>` : ""}
+        <p class="event-outcome-text">${esc(event.outcome)}</p>
+        ${rows.join("")}
+        <button class="btn event-continue" id="event-continue-btn">Continue</button>
+      </div>
+    `;
+    this.root.appendChild(overlay);
+    overlay.querySelector("#event-continue-btn")!.addEventListener("click", () => this.dismissEventModal());
+  }
+
+  /** Continue tapped: close the modal, unfreeze, run any follow-up. */
+  private dismissEventModal(): void {
+    this.root.querySelector("#event-overlay")?.remove();
+    this.eventModalOpen = false;
+    const after = this.afterEventModal;
+    this.afterEventModal = null;
+    if (this.canResumeExplore()) this.explore?.resume();
+    if (after) after();
+  }
+
+  /**
+   * Tone feedback on the hero/scene the moment an event fires: a shake
+   * + red edge-pulse for harm, a gold-green glow pulse for benefit, a
+   * soft border pulse for neutral. CSS animations; the class removes
+   * itself so the next event re-triggers cleanly.
+   */
+  private flashEventTone(tone: WalkEvent["tone"]): void {
+    const cls = `event-flash-${tone}`;
+    this.root.classList.remove("event-flash-harm", "event-flash-benefit", "event-flash-neutral");
+    // Restart the animation even if the same tone fired last time.
+    void (this.root as HTMLElement).offsetWidth;
+    this.root.classList.add(cls);
+    window.setTimeout(() => this.root.classList.remove(cls), 1100);
   }
 
   /**
@@ -1301,6 +1452,10 @@ export class App {
     this.moveMode = true;
     this.setWheelOpen(false);
     this.arena?.setMoveMode(true, this.combat.grid.adjacent());
+    // Move mode owns the arena surface: the hint pill becomes a pure
+    // instruction (pointer-events off via .move-active) so it can never
+    // swallow a ground tap — Dec 19 round-2 pointer-events audit.
+    this.root.querySelector("#arena-wrap")?.classList.add("move-active");
     const banner = this.root.querySelector<HTMLElement>("#move-banner");
     if (banner) banner.hidden = false;
     const pad = this.root.querySelector<HTMLElement>("#move-pad");
@@ -1314,6 +1469,7 @@ export class App {
     if (!this.moveMode) return;
     this.moveMode = false;
     this.arena?.setMoveMode(false, !!this.combat?.grid.adjacent());
+    this.root.querySelector("#arena-wrap")?.classList.remove("move-active");
     const banner = this.root.querySelector<HTMLElement>("#move-banner");
     if (banner) banner.hidden = true;
     const pad = this.root.querySelector<HTMLElement>("#move-pad");
@@ -1336,7 +1492,17 @@ export class App {
     );
   }
 
-  /** Arena ground tap: in move mode it's a move order; else it closes the wheel. */
+  /**
+   * Arena ground tap: in move mode it's a move order; else it closes
+   * the wheel. Round-2 rule (Dec 19 playtest — "I can't move"): a tap in
+   * move mode must ALWAYS do something visible. A tap on a legal cell
+   * moves there; a tap beyond range (or on the monster's own cell)
+   * CLAMPS — the hero walks as far as allowed toward the tap — instead
+   * of dying silently in the journal. Every tap drops a marker: gold at
+   * an exact destination, amber at the clamped destination plus a red
+   * marker on the raw tap, red alone when no move is left this round.
+   * Tapping the hero's own cell cancels move mode, like tapping him.
+   */
   private onArenaGroundTap(point: { x: number; z: number }): void {
     if (!this.combat || this.combat.over) return;
     if (!this.moveMode) {
@@ -1344,8 +1510,30 @@ export class App {
       return;
     }
     if (this.combatBusy) return;
+    const dests = this.combat.moveDestinations();
+    if (dests.length === 0) {
+      this.arena?.tapMarker(point, "denied");
+      this.journal.add("👟 You've already repositioned this round — attack!");
+      return;
+    }
     const cell = worldToGrid(point.x, point.z);
-    this.attemptMove(cell.x, cell.y, true);
+    const player = this.combat.grid.player;
+    if (cell.x === player.x && cell.y === player.y) {
+      this.exitMoveMode();
+      return;
+    }
+    const exact = dests.some((c) => c.x === cell.x && c.y === cell.y);
+    const dest = exact ? cell : pickClampedDestination(dests, point);
+    if (!dest) return;
+    const before = { ...player };
+    this.arena?.tapMarker(gridToWorld(dest), exact ? "exact" : "clamped");
+    if (!exact) this.arena?.tapMarker(point, "denied");
+    this.attemptMove(dest.x, dest.y, true);
+    const moved =
+      this.combat.grid.player.x !== before.x || this.combat.grid.player.y !== before.y;
+    if (moved && !exact) {
+      this.journal.add("👟 Too far for one move — walked as close as you could.");
+    }
   }
 
   /**

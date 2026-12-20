@@ -1,0 +1,1 @@
+{"compilerOptions":{"allowImportingTsExtensions":false,"noEmit":false,"noUnusedLocals":false,"noUnusedParameters":false,"outDir":"./node_modules/.cache/dnd-eventtest"},"extends":"./tsconfig.json","include":["src/game","src/ui","src/eventtest.ts"]}

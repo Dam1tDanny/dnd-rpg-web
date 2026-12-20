@@ -1275,6 +1275,13 @@ body {
   0%, 100% { box-shadow: 0 0 0 0 rgba(212,175,55,.45); }
   50% { box-shadow: 0 0 0 9px rgba(212,175,55,0); }
 }
+/* Pointer-events audit (Dec 19 round 2): while move mode is up, the
+   hint pill ("Tap the ground to move") is an instruction, not a
+   button — taps must fall through it to the arena ground. The other
+   arena overlays were already safe: .float-label, .roll-pop and
+   .dmg-pop are pointer-events:none; the wheel and sheet buttons are
+   deliberate controls and stay live. */
+.arena-wrap.move-active .hero-hint { pointer-events: none; }
 
 /* Radial wheel menu around the hero. Buttons fan on an arc via --a. */
 .wheel-menu {
@@ -1337,3 +1344,174 @@ body {
 }
 .arena-wrap.wheel-open .hero-label { opacity: .25; }
 .float-label { transition: opacity .18s ease; }
+
+/* ---------- environmental-event modal (Dec 19 playtest fix) ----------
+   Events were journal-text only and could resolve unnoticed. Now the
+   walk stops on this centered, blocking panel until Continue is tapped.
+   Tone drives the accent: harm red, benefit gold-green glow, neutral
+   plain. Type is sized so every line reads whole on a phone portrait
+   screen — no scrolling inside the card. */
+#event-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(10, 7, 18, 0.88);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  animation: event-fade-in 0.18s ease;
+}
+@keyframes event-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.event-card {
+  width: 100%;
+  max-width: 420px;
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  background: var(--card);
+  border: 2px solid var(--gold-dim);
+  border-radius: var(--radius);
+  padding: 14px 16px 16px;
+  text-align: center;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.75);
+  animation: event-card-in 0.22s ease;
+}
+@keyframes event-card-in {
+  from { opacity: 0; transform: scale(0.94) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+#event-overlay.tone-harm .event-card {
+  border-color: var(--red);
+  animation: event-card-in 0.22s ease, event-border-pulse-harm 0.9s ease 0.22s 2;
+}
+#event-overlay.tone-benefit .event-card {
+  border-color: var(--gold);
+  animation: event-card-in 0.22s ease, event-border-pulse-benefit 0.9s ease 0.22s 2;
+}
+@keyframes event-border-pulse-harm {
+  0%, 100% { box-shadow: 0 18px 50px rgba(0, 0, 0, 0.75); }
+  50% { box-shadow: 0 0 0 3px rgba(192, 57, 43, 0.65), 0 0 34px rgba(192, 57, 43, 0.55); }
+}
+@keyframes event-border-pulse-benefit {
+  0%, 100% { box-shadow: 0 18px 50px rgba(0, 0, 0, 0.75); }
+  50% { box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.55), 0 0 34px rgba(122, 184, 110, 0.5); }
+}
+.event-art {
+  width: 100%;
+  max-height: 168px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  display: block;
+}
+.event-glyph {
+  width: 44px;
+  height: 44px;
+  margin: 10px auto 2px;
+}
+.event-glyph svg { width: 100%; height: 100%; display: block; }
+.event-glyph.tone-harm { color: #e05244; }
+.event-glyph.tone-benefit { color: var(--gold); }
+.event-glyph.tone-neutral { color: var(--muted); }
+.event-title {
+  font-size: 1.55rem;
+  line-height: 1.15;
+  margin-top: 4px;
+}
+#event-overlay.tone-harm .event-title { color: #e05244; }
+.event-desc {
+  font-size: 1.02rem;
+  line-height: 1.35;
+  margin: 8px 0 0;
+}
+.event-check {
+  color: var(--muted);
+  font-size: 0.92rem;
+  margin: 6px 0 0;
+}
+.event-outcome-text {
+  font-size: 1.05rem;
+  line-height: 1.35;
+  margin: 8px 0 0;
+}
+.event-outcome-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg2);
+  border: 1px solid var(--card-border);
+}
+.event-outcome-delta {
+  font-size: 1.6rem;
+  font-weight: 800;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.event-outcome-range {
+  font-size: 1.05rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.event-outcome-note {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+.event-outcome-row.harm .event-outcome-delta { color: #ff6b5e; }
+.event-outcome-row.benefit .event-outcome-delta { color: #7ab86e; }
+.event-outcome-row.benefit .event-outcome-note { color: #7ab86e; }
+.event-outcome-row.gold .event-outcome-delta { color: var(--gold); }
+.event-continue {
+  width: 100%;
+  margin-top: 14px;
+  min-height: 54px;
+  font-size: 1.15rem;
+}
+
+/* Tone flash on the hero/scene when an event fires (class lives ~1.1s
+   on #app, set by App.flashEventTone). Harm shakes the hero bar and
+   pulses a red edge over the scene; benefit glows gold-green; neutral
+   is a soft border pulse only. */
+#app.event-flash-harm .hero-bar { animation: hero-shake 0.5s ease; }
+#app.event-flash-harm .explore3d,
+#app.event-flash-harm .scene-banner {
+  animation: scene-edge-harm 1.05s ease;
+}
+#app.event-flash-benefit .hero-bar { animation: hero-glow-benefit 1.05s ease; }
+#app.event-flash-benefit .explore3d,
+#app.event-flash-benefit .scene-banner {
+  animation: scene-edge-benefit 1.05s ease;
+}
+#app.event-flash-neutral .hero-bar { animation: hero-pulse-neutral 1.05s ease; }
+@keyframes hero-shake {
+  0%, 100% { transform: translateX(0); }
+  15% { transform: translateX(-7px); }
+  35% { transform: translateX(6px); }
+  55% { transform: translateX(-4px); }
+  75% { transform: translateX(3px); }
+}
+@keyframes scene-edge-harm {
+  0%, 100% { box-shadow: inset 0 0 0 rgba(192, 57, 43, 0); }
+  25% { box-shadow: inset 0 0 46px rgba(192, 57, 43, 0.85); }
+  60% { box-shadow: inset 0 0 30px rgba(192, 57, 43, 0.45); }
+}
+@keyframes scene-edge-benefit {
+  0%, 100% { box-shadow: inset 0 0 0 rgba(212, 175, 55, 0); }
+  30% { box-shadow: inset 0 0 46px rgba(122, 184, 110, 0.65); }
+  65% { box-shadow: inset 0 0 30px rgba(212, 175, 55, 0.4); }
+}
+@keyframes hero-glow-benefit {
+  0%, 100% { box-shadow: 0 0 0 rgba(122, 184, 110, 0); }
+  35% { box-shadow: 0 0 22px rgba(122, 184, 110, 0.55); }
+}
+@keyframes hero-pulse-neutral {
+  0%, 100% { box-shadow: 0 0 0 rgba(154, 143, 176, 0); }
+  40% { box-shadow: 0 0 16px rgba(154, 143, 176, 0.45); }
+}

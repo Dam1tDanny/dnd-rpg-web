@@ -11,6 +11,7 @@ Requested by Danny: graphics look good, no time to hand-play each combo — agen
   - vs Owlbear: 1 wins / 107 losses / 0 timeouts of 108
 - Builders: 108 hero avatars + 3 monster avatars built headlessly; all portraits verified as inlined webp data.
 - UI matrix: 108/108 combos passed a full jsdom playthrough (creation → adventure → combat A fought to the end → combat B wait + flee).
+- Round-2 combat fix (Dec 19): fitted-camera NDC margins asserted for 3 monsters x 5 position scenarios x 5 aspects x move on/off; clamped-destination picker unit checks; real-App beyond-range tap test. Round-2 failures: 0.
 - Total failures: 0
 
 ## UI matrix (per combo)
@@ -141,12 +142,6 @@ Combat A monster + outcome per combo:
 ## Failures
 
 None.
-
-## Bugs found & fixed
-
-- **Game bugs: none.** All 108 combos were playable end-to-end in every layer — no graphics/prop crashes, no ability-gating bugs, no NaN/negative HP, no soft-locks. Losses in the logic matrix are balance, not bugs (level-1 heroes are supposed to lose to a Dire Wolf most of the time and to an Owlbear almost always; the Owlbear is depth-gated to 600m+ for exactly that reason).
-- **Harness bug (run 1, fixed):** the first run reported 15 UI failures, all "no dice popup was ever staged". Reproduction showed the popups WERE staged correctly — those fights ended in 1–2 rounds (frail casters, or heroes who took walk-event damage before combat and died to the first answer), and the harness only checked for popups at the top of its polling loop, never after the killing blow. Fixed by checking before the loop and again after a short drain following fight end. Run 2: 108/108 UI, 0 failures.
-- Also verified en route: heroes can enter combat already hurt by walk events (e.g. an Elf Fighter at 2/10 HP) — intended behavior, and the death floor still landed them on exactly 0.
 
 ## Notes
 

@@ -56,6 +56,165 @@ export function worldToGrid(x: number, z: number): Pos {
   return { x: gx, y: gy };
 }
 
+/**
+ * Clamped-move destination (Dec 19 round 2): given the legal destination
+ * cells and the arena-world point the player actually tapped, return the
+ * legal cell whose world position is closest to the tap — i.e. "walk as
+ * far as allowed TOWARD the tap". Returns null only when there are no
+ * legal destinations at all. Pure math, unit-tested in combotest.
+ */
+export function pickClampedDestination(
+  destinations: Pos[],
+  tap: { x: number; z: number },
+): Pos | null {
+  let best: Pos | null = null;
+  let bestD = Infinity;
+  for (const c of destinations) {
+    const w = gridToWorld(c);
+    const d = (w.x - tap.x) * (w.x - tap.x) + (w.z - tap.z) * (w.z - tap.z);
+    if (d < bestD) {
+      bestD = d;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/* ---------- camera framing (Dec 19 round 2) ----------
+ * Danny's playtest video: the fixed camera (pos 0.05,3.15,6.5, fov 55)
+ * staged the hero at the right edge, partly cut off, with the move ring
+ * mostly off-screen. The camera is now FITTED every frame: a pure-math
+ * solver (no three.js, so combotest can assert on it) finds the closest
+ * camera position along the established view direction at which BOTH
+ * combatants' full models, both ground rings, the monster's reach ring,
+ * and the floating-label anchor points sit inside the frame with
+ * margin — and, while move mode is up, the hero's whole move-radius
+ * ring too. The arena lerps toward the fitted pose, so the framing
+ * holds at fight start and after every glide. */
+export interface FramingPoint {
+  name: string;
+  ndcX: number;
+  ndcY: number;
+  /** Hard points (models, rings) must clear the tighter margin. */
+  hard: boolean;
+}
+export interface CombatFraming {
+  position: { x: number; y: number; z: number };
+  lookAt: { x: number; y: number; z: number };
+  distance: number;
+  points: FramingPoint[];
+}
+/** Established view direction (camera offset from the look target),
+ *  normalized from the original fixed staging (0.05, 2.10, 6.95). */
+const CAM_VIEW_DIR = { x: 0.0069, y: 0.2893, z: 0.9572 };
+const HARD_NDC_X = 0.84;
+const HARD_NDC_TOP = 0.88;
+const HARD_NDC_BOTTOM = -0.9;
+const SOFT_NDC_X = 0.94;
+const SOFT_NDC_TOP = 0.96;
+const SOFT_NDC_BOTTOM = -0.95;
+
+export function fitCombatCamera(
+  hero: { x: number; z: number },
+  monster: { x: number; z: number },
+  opts: {
+    aspect: number;
+    fovDeg?: number;
+    moveMode?: boolean;
+    /** Monster label anchor height (already scaled), for head room. */
+    monsterLabelHeight?: number;
+    monsterRingRadius?: number;
+    heroLabelHeight?: number;
+  },
+): CombatFraming {
+  const fov = ((opts.fovDeg ?? 55) * Math.PI) / 180;
+  const aspect = Math.max(0.3, opts.aspect || 1);
+  const monRingR = opts.monsterRingRadius ?? 1.1;
+  const monHeadY = opts.monsterLabelHeight ?? 2.2;
+  const heroHeadY = opts.heroLabelHeight ?? 2.85;
+  interface P { name: string; x: number; y: number; z: number; hard: boolean }
+  const pts: P[] = [];
+  const add = (name: string, x: number, y: number, z: number, hard: boolean) =>
+    pts.push({ name, x, y, z, hard });
+  add("heroFeet", hero.x, 0, hero.z, true);
+  add("heroBody", hero.x, 1.4, hero.z, true);
+  add("heroHead", hero.x, heroHeadY, hero.z, false);
+  add("monsterFeet", monster.x, 0, monster.z, true);
+  add("monsterBody", monster.x, Math.min(1.4, monHeadY * 0.55), monster.z, true);
+  add("monsterHead", monster.x, monHeadY, monster.z, false);
+  const ringPts = (cx: number, cz: number, r: number, name: string) => {
+    add(`${name}E`, cx + r, 0, cz, true);
+    add(`${name}W`, cx - r, 0, cz, true);
+    add(`${name}N`, cx, 0, cz - r, true);
+    add(`${name}S`, cx, 0, cz + r, true);
+  };
+  ringPts(hero.x, hero.z, 0.95, "heroRing");
+  ringPts(monster.x, monster.z, monRingR, "monsterRing");
+  ringPts(monster.x, monster.z, MELEE_RING_RADIUS, "reachRing");
+  if (opts.moveMode) ringPts(hero.x, hero.z, MOVE_RADIUS_WORLD, "moveRing");
+
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, maxY = 0;
+  for (const p of pts) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+    maxY = Math.max(maxY, p.y);
+  }
+  const look = {
+    x: (minX + maxX) / 2,
+    y: Math.min(1.6, Math.max(0.95, maxY * 0.36)),
+    z: (minZ + maxZ) / 2,
+  };
+  const dir = CAM_VIEW_DIR;
+  // Orthonormal basis for a camera at look + dir*d looking back at look.
+  const fwd = { x: -dir.x, y: -dir.y, z: -dir.z };
+  let right = { x: -fwd.z, y: 0, z: fwd.x }; // cross(fwd, +Y)
+  const rl = Math.hypot(right.x, right.z) || 1;
+  right = { x: right.x / rl, y: 0, z: right.z / rl };
+  if (right.x < 0) { right = { x: -right.x, y: 0, z: -right.z }; } // keep +x to the right
+  const up = {
+    x: right.y * fwd.z - right.z * fwd.y,
+    y: right.z * fwd.x - right.x * fwd.z,
+    z: right.x * fwd.y - right.y * fwd.x,
+  };
+  const tanHalf = Math.tan(fov / 2);
+  const projectAll = (d: number): FramingPoint[] => {
+    const pos = { x: look.x + dir.x * d, y: look.y + dir.y * d, z: look.z + dir.z * d };
+    return pts.map((p) => {
+      const vx = p.x - pos.x, vy = p.y - pos.y, vz = p.z - pos.z;
+      const depth = vx * fwd.x + vy * fwd.y + vz * fwd.z;
+      const px = vx * right.x + vy * right.y + vz * right.z;
+      const py = vx * up.x + vy * up.y + vz * up.z;
+      return {
+        name: p.name,
+        ndcX: depth > 0.01 ? px / depth / (tanHalf * aspect) : Infinity,
+        ndcY: depth > 0.01 ? py / depth / tanHalf : Infinity,
+        hard: p.hard,
+      };
+    });
+  };
+  const fits = (list: FramingPoint[]): boolean =>
+    list.every((p) =>
+      p.hard
+        ? Math.abs(p.ndcX) <= HARD_NDC_X && p.ndcY <= HARD_NDC_TOP && p.ndcY >= HARD_NDC_BOTTOM
+        : Math.abs(p.ndcX) <= SOFT_NDC_X && p.ndcY <= SOFT_NDC_TOP && p.ndcY >= SOFT_NDC_BOTTOM);
+  let distance = 5.6;
+  let projected = projectAll(distance);
+  while (!fits(projected) && distance < 30) {
+    distance *= 1.045;
+    projected = projectAll(distance);
+  }
+  return {
+    position: {
+      x: look.x + dir.x * distance,
+      y: look.y + dir.y * distance,
+      z: look.z + dir.z * distance,
+    },
+    lookAt: look,
+    distance,
+    points: projected,
+  };
+}
+
 export interface ArenaAnchors {
   /** Screen px within the arena element, above the hero's head. */
   hero: { x: number; y: number };
@@ -90,6 +249,13 @@ export interface CombatArenaHandle {
   ): void;
   /** Move mode: show the hero's move-radius ring + the reach ring. */
   setMoveMode(active: boolean, inMelee: boolean): void;
+  /**
+   * Brief destination marker at an arena-world point (Dec 19 round 2):
+   * gold for an exact tap destination, amber for a clamped one (the tap
+   * was beyond range; this is where the hero will actually walk to),
+   * red for the raw tap point of a clamped/denied tap.
+   */
+  tapMarker(point: { x: number; z: number }, kind: "exact" | "clamped" | "denied"): void;
 }
 
 export interface CombatArenaCallbacks {
@@ -156,6 +322,8 @@ export function createCombatArena(
   scene.fog = new THREE.Fog(0x1a1428, 20, 55);
 
   const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 120);
+  // Placeholder pose; the fitted framing (fitCombatCamera) snaps the
+  // camera before the first frame and steers it every frame after.
   camera.position.set(0.05, 3.15, 6.5);
   camera.lookAt(0, 1.05, -0.45);
 
@@ -408,7 +576,8 @@ export function createCombatArena(
     return m;
   };
   const heroRing = ring(HERO_POS, 0xd4af37, 0.95);
-  const monsterRing = ring(MONSTER_POS, 0xc0392b, monsterName === "Owlbear" ? 1.5 : 1.1);
+  const MONSTER_RING_R = monsterName === "Owlbear" ? 1.5 : 1.1;
+  const monsterRing = ring(MONSTER_POS, 0xc0392b, MONSTER_RING_R);
 
   /* ---------- move-mode rings (grid-free movement) ---------- */
   // Move-radius ring around the hero: every point inside it is a legal
@@ -447,8 +616,12 @@ export function createCombatArena(
 
 
   // Invisible fat cylinder so tapping the hero is forgiving on a phone.
+  // Radius kept close to the model (0.72): the old 1.05 cylinder covered
+  // so much of the nearby ground in screen space that ground taps next
+  // to the hero raycast as hero taps — in move mode that silently
+  // CANCELLED the move (Dec 19 round-2 diagnosis).
   const heroHit = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.05, 1.05, 3.0, 10),
+    new THREE.CylinderGeometry(0.72, 0.72, 3.0, 10),
     new THREE.MeshBasicMaterial({ visible: false }),
   );
   heroHit.position.set(HERO_POS.x, 1.5, HERO_POS.z);
@@ -465,6 +638,98 @@ export function createCombatArena(
   const fallen = { hero: false, monster: false };
   const basePos = { hero: HERO_POS.clone(), monster: MONSTER_POS.clone() };
   const groupOf = (side: "hero" | "monster") => (side === "hero" ? hero.group : monster.group);
+
+  /* ---------- fitted camera (Dec 19 round 2) ----------
+   * The camera pose is recomputed from the combatants' CURRENT base
+   * positions every frame via fitCombatCamera and lerped toward, so
+   * both fighters, their rings and label anchors stay framed with
+   * margin at fight start, after glides, and in move mode (where the
+   * whole move ring must fit). resize() snaps instead of lerping,
+   * because an aspect change is a discrete jump. */
+  const camCur = {
+    pos: new THREE.Vector3(0.05, 3.15, 6.5),
+    look: new THREE.Vector3(0, 1.05, -0.45),
+  };
+  const camGoal = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
+  function computeFraming(): CombatFraming {
+    return fitCombatCamera(
+      { x: basePos.hero.x, z: basePos.hero.z },
+      { x: basePos.monster.x, z: basePos.monster.z },
+      {
+        aspect: camera.aspect || 1,
+        moveMode: moveModeOn,
+        monsterLabelHeight: monster.labelHeight,
+        monsterRingRadius: MONSTER_RING_R,
+      },
+    );
+  }
+  function snapCamera(): void {
+    const f = computeFraming();
+    camCur.pos.set(f.position.x, f.position.y, f.position.z);
+    camCur.look.set(f.lookAt.x, f.lookAt.y, f.lookAt.z);
+    camGoal.pos.copy(camCur.pos);
+    camGoal.look.copy(camCur.look);
+    camera.position.copy(camCur.pos);
+    camera.lookAt(camCur.look);
+  }
+  function steerCamera(dt: number): void {
+    const f = computeFraming();
+    camGoal.pos.set(f.position.x, f.position.y, f.position.z);
+    camGoal.look.set(f.lookAt.x, f.lookAt.y, f.lookAt.z);
+    const k = dt > 0 ? 1 - Math.exp(-dt * 3.2) : 0;
+    camCur.pos.lerp(camGoal.pos, k);
+    camCur.look.lerp(camGoal.look, k);
+    camera.position.copy(camCur.pos);
+    camera.lookAt(camCur.look);
+  }
+
+  /* ---------- tap destination markers (Dec 19 round 2) ---------- */
+  interface TapMarker { group: THREE.Group; mats: THREE.MeshBasicMaterial[]; t: number; dur: number; baseScale: number }
+  const tapMarkers: TapMarker[] = [];
+  function tapMarker(point: { x: number; z: number }, kind: "exact" | "clamped" | "denied"): void {
+    if (disposed) return;
+    const color = kind === "exact" ? 0xd4af37 : kind === "clamped" ? 0xffb02e : 0xe0563a;
+    const group = new THREE.Group();
+    const mats: THREE.MeshBasicMaterial[] = [];
+    const mkMat = (opacity: number) => {
+      const m = new THREE.MeshBasicMaterial({
+        color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false,
+      });
+      mats.push(m);
+      return m;
+    };
+    const ringM = new THREE.Mesh(new THREE.RingGeometry(0.27, 0.36, 36), mkMat(0.95));
+    ringM.rotation.x = -Math.PI / 2;
+    const dotM = new THREE.Mesh(new THREE.CircleGeometry(0.11, 20), mkMat(0.9));
+    dotM.rotation.x = -Math.PI / 2;
+    dotM.position.y = 0.002;
+    group.add(ringM, dotM);
+    group.position.set(point.x, 0.045, point.z);
+    const baseScale = kind === "denied" ? 0.7 : 1;
+    group.scale.setScalar(baseScale);
+    scene.add(group);
+    tapMarkers.push({ group, mats, t: 0, dur: kind === "denied" ? 0.75 : 1.1, baseScale });
+    if (!running) renderFrame(0);
+  }
+  function tickTapMarkers(dt: number): void {
+    for (let i = tapMarkers.length - 1; i >= 0; i--) {
+      const m = tapMarkers[i];
+      m.t += dt;
+      const k = Math.min(1, m.t / m.dur);
+      const fade = k < 0.15 ? k / 0.15 : 1 - (k - 0.15) / 0.85;
+      for (const mat of m.mats) mat.opacity = 0.95 * Math.max(0, fade);
+      m.group.scale.setScalar(m.baseScale * (0.85 + 0.3 * k));
+      if (k >= 1) {
+        scene.remove(m.group);
+        m.group.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (mesh.geometry) mesh.geometry.dispose();
+        });
+        for (const mat of m.mats) mat.dispose();
+        tapMarkers.splice(i, 1);
+      }
+    }
+  }
   const toward = (side: "hero" | "monster") => {
     const from = basePos[side];
     const to = basePos[side === "hero" ? "monster" : "hero"];
@@ -491,6 +756,8 @@ export function createCombatArena(
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
+    // Aspect jumps are discrete (rotation, viewer zoom): re-fit at once.
+    snapCamera();
   }
   const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => resize()) : null;
   ro?.observe(root);
@@ -557,12 +824,27 @@ export function createCombatArena(
     ndc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
     ndc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(ndc, camera);
+    const pt = raycaster.ray.intersectPlane(groundMathPlane, groundHit);
+    // Move mode (Dec 19 round 2): a ground tap away from the hero's own
+    // feet is a MOVE ORDER, full stop. The hero hit-cylinder used to be
+    // tested first, so taps on the ground near the hero (a huge screen
+    // area at the old framing) raycast through the invisible cylinder,
+    // fired onHeroTap, and silently cancelled move mode — the hero
+    // "couldn't move". Only a tap landing within 0.6 world units of the
+    // hero's base still counts as a hero tap while moving.
+    if (moveModeOn && pt) {
+      const dx = pt.x - hero.group.position.x;
+      const dz = pt.z - hero.group.position.z;
+      if (dx * dx + dz * dz > 0.36) {
+        cb.onGroundTap({ x: pt.x, z: pt.z });
+        return;
+      }
+    }
     const hits = raycaster.intersectObject(heroHit, false);
     if (hits.length) {
       cb.onHeroTap();
       return;
     }
-    const pt = raycaster.ray.intersectPlane(groundMathPlane, groundHit);
     if (pt) cb.onGroundTap({ x: pt.x, z: pt.z });
     else cb.onGroundTap({ x: 0, z: 0 });
   }
@@ -694,6 +976,10 @@ export function createCombatArena(
     monsterRing.position.set(monster.group.position.x, 0.03, monster.group.position.z);
     reachRing.position.set(monster.group.position.x, 0.035, monster.group.position.z);
 
+    // Fitted camera + tap markers ride on top of everything else.
+    steerCamera(dt);
+    tickTapMarkers(dt);
+
     renderer.render(scene, camera);
     reportAnchors();
   }
@@ -705,6 +991,9 @@ export function createCombatArena(
     renderFrame(dt);
     rafId = requestAnimationFrame(loop);
   }
+
+  // First fitted pose (aspect 1 until start()->resize() snaps the real one).
+  snapCamera();
 
   return {
     element: root,
@@ -749,5 +1038,6 @@ export function createCombatArena(
     fall: (side) => startAnim("fall", side),
     syncPositions,
     setMoveMode,
+    tapMarker,
   };
 }

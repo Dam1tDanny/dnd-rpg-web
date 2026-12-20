@@ -110,6 +110,12 @@ check("2D fallback: unavailable note journaled", text().includes("3D view unavai
 async function walkToCombat(): Promise<boolean> {
   let walks = 0;
   while (!root.querySelector("#attack-btn") && walks < 60) {
+    // Event modal (Dec 19): walking is blocked until Continue —
+    // dismiss it like a player would, then keep walking.
+    if (root.querySelector("#event-overlay")) {
+      if (!click("#event-continue-btn")) return false;
+      continue;
+    }
     if (!click("#walk-btn")) return false;
     walks++;
   }
@@ -432,6 +438,7 @@ if (abilityBtn) {
     lunges: [] as string[], hurts: [] as string[], falls: [] as string[],
     syncs: [] as { hero: { x: number; z: number }; monster: { x: number; z: number }; instant?: boolean; inMelee?: boolean }[],
     moveModes: [] as { active: boolean; inMelee: boolean }[],
+    markers: [] as { point: { x: number; z: number }; kind: string }[],
   };
   const arenaFactory = (cb: CombatArenaCallbacks, _look: unknown, monsterName: string): CombatArenaHandle => {
     arenaFake.cb = cb;
@@ -452,6 +459,7 @@ if (abilityBtn) {
         arenaFake.syncs.push({ hero, monster, instant: opts?.instant, inMelee: opts?.inMelee });
       },
       setMoveMode: (active, inMelee) => { arenaFake.moveModes.push({ active, inMelee }); },
+      tapMarker: (point, kind) => { arenaFake.markers.push({ point, kind }); },
     };
   };
 
@@ -534,6 +542,8 @@ if (abilityBtn) {
     Math.abs(arenaFake.syncs[arenaFake.syncs.length - 1]!.hero.z - (heroSync0.z - 0.58 * 2)) < 0.01);
   check("move: move mode rings drop after the tap",
     arenaFake.moveModes[arenaFake.moveModes.length - 1]!.active === false);
+  check("move: exact tap dropped a gold destination marker",
+    arenaFake.markers.some((m) => m.kind === "exact"));
   arenaFake.cb?.onMoveArrived("hero");
   check("move: glide arrival reopens the wheel",
     !(root2.querySelector<HTMLElement>("#wheel-menu")?.hidden ?? true));
