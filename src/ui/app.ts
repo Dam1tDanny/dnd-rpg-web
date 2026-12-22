@@ -4,6 +4,7 @@
 
 import { Character } from "../game/character.js";
 import { AdventureEngine, type WalkEvent } from "../game/engine.js";
+import { FigureFourTrap } from "../game/trap.js";
 import { Combat } from "../game/combat.js";
 import { CLASS_REGISTRY, POTION, SPECIES_REGISTRY, xpForLevel, type Monster } from "../game/registries.js";
 import { randint } from "../game/rng.js";
@@ -155,6 +156,17 @@ export class App {
   private eventModalOpen = false;
   /** Runs after the event modal is dismissed (e.g. the defeat panel). */
   private afterEventModal: (() => void) | null = null;
+  /**
+   * Figure Four trap encounter (Dec 22): unlike the one-shot events,
+   * the trap is a live state machine the player drives through a
+   * choice card. While it's up it borrows the event modal's rules —
+   * `eventModalOpen` blocks walking in both modes — but renders its
+   * own overlay (#trap-overlay) whose buttons are choices, not a
+   * single Continue.
+   */
+  private activeTrap: FigureFourTrap | null = null;
+  /** The trap's final step killed the hero: defeat follows dismissal. */
+  private trapDied = false;
 
   // ---- 3D exploration state ----
   private readonly exploreFactory: (cb: ExploreCallbacks, look: HeroLook) => ExploreHandle;
@@ -222,7 +234,8 @@ export class App {
       this.exploreMode === "3d" &&
       !this.root.querySelector("#sheet-overlay") &&
       !this.root.querySelector("#menu-overlay") &&
-      !this.root.querySelector("#event-overlay")
+      !this.root.querySelector("#event-overlay") &&
+      !this.root.querySelector("#trap-overlay")
     );
   }
 
@@ -325,7 +338,10 @@ export class App {
 
       <div class="card" id="preview-card"></div>
 
-      <div class="action-footer"><button class="btn" id="begin-btn">⚔️ Begin Adventure</button></div>
+      <div class="action-footer">
+        <button class="btn" id="begin-btn">⚔️ Begin Adventure</button>
+        <div class="test-entry"><button class="btn secondary btn-small" id="test-trap-btn">🧪 Test: Figure Four Trap</button></div>
+      </div>
     `;
 
     const nameInput = this.root.querySelector<HTMLInputElement>("#hero-name")!;
@@ -356,14 +372,7 @@ export class App {
     this.updatePreview();
 
     this.root.querySelector("#begin-btn")!.addEventListener("click", () => {
-      this.player = new Character(this.heroName, this.pickedSpecies, this.pickedClass);
-      this.engine = new AdventureEngine(this.player);
-      this.pendingMonster = null;
-      this.distanceAccumulator = 0;
-      this.lastCheckpoint = 0;
-      this.npcLineIndex = 0;
-      this.exploreUnavailableNoted = false;
-      this.journal.clear();
+      this.startRun();
       const headingTo3d = this.explorePref === "3d" && this.isExploreSupported() && !this.exploreFailed;
       this.journal.add(
         headingTo3d
@@ -372,6 +381,41 @@ export class App {
       );
       this.showAdventure();
     });
+
+    this.root.querySelector("#test-trap-btn")!.addEventListener("click", () => {
+      this.startTrapTest();
+    });
+  }
+
+  /** Fresh hero + engine and a clean slate, shared by Begin and the
+   *  Figure Four test entry so both start runs identically. */
+  private startRun(): void {
+    this.player = new Character(this.heroName, this.pickedSpecies, this.pickedClass);
+    this.engine = new AdventureEngine(this.player);
+    this.pendingMonster = null;
+    this.distanceAccumulator = 0;
+    this.lastCheckpoint = 0;
+    this.npcLineIndex = 0;
+    this.exploreUnavailableNoted = false;
+    this.journal.clear();
+  }
+
+  /**
+   * Figure Four test entry (Dec 22): Danny didn't want to walk around
+   * randomly until the 1-in-4 event fired just to try the trap. Starts
+   * a normal run with the picked hero, then presents the trap card
+   * unresolved — the trap's own start lines in the journal and the same
+   * live state machine as when it fires on a walk. Normal event pacing
+   * is untouched; this entry only exists on the creation screen.
+   */
+  private startTrapTest(): void {
+    this.startRun();
+    const player = this.player;
+    if (!player) return;
+    const trap = new FigureFourTrap(player);
+    this.journal.addMany(trap.startLines());
+    this.showAdventure();
+    this.showTrapModal(trap);
   }
 
   /** Live hero-stat preview under the pickers. */
@@ -452,6 +496,8 @@ export class App {
     // a stale modal flag block walking on the fresh screen.
     this.eventModalOpen = false;
     this.afterEventModal = null;
+    this.activeTrap = null;
+    this.trapDied = false;
     this.disposeArena();
     this.setMode("adventure");
     this.screen = "adventure";
@@ -545,7 +591,7 @@ export class App {
         // behind it do nothing (the overlay covers them in a browser;
         // this guard keeps the same rule headless).
         if (this.eventModalOpen) return;
-        const { lines, monster, playerDied, event } = engine.walk(randint(40, 90));
+        const { lines, monster, playerDied, event, trap } = engine.walk(randint(40, 90));
         // An environmental event swaps the backdrop to its illustration
         // until the next walk; otherwise the backdrop tracks distance
         // (forest trail, then deep forest past 600m). 2D mode only —
@@ -553,7 +599,11 @@ export class App {
         this.sceneArtOverride = eventArtForLines(lines);
         this.journal.addMany(lines);
         this.updateAdventureBars();
-        if (event) {
+        if (trap) {
+          // The Figure Four is played, not resolved: its choice card
+          // takes the screen and walking waits until it concludes.
+          this.showTrapModal(trap);
+        } else if (event) {
           // Events present as a modal first; death (or anything else
           // queued behind it) waits for the Continue tap.
           this.showEventModal(event, playerDied ? () => this.showAdventureDefeat() : undefined);
@@ -643,12 +693,16 @@ export class App {
     if (this.distanceAccumulator >= EXPLORE_WALK_CHUNK) {
       const meters = Math.round(this.distanceAccumulator);
       this.distanceAccumulator = 0;
-      const { lines, monster, playerDied, event } = this.engine.walk(meters);
+      const { lines, monster, playerDied, event, trap } = this.engine.walk(meters);
       this.journal.addMany(lines.filter((l) => !l.startsWith("👟 Walked")));
       // Checkpoint first, so a monster/event toast from the same chunk
       // lands on top of it instead of being overwritten by it.
       this.toastCheckpointIfCrossed();
-      if (event) {
+      if (trap) {
+        // Played, not resolved — the choice card takes the screen and
+        // the clearing freezes behind it, same as an event modal.
+        this.showTrapModal(trap);
+      } else if (event) {
         // The modal is the presentation now (it replaced the small
         // descriptive toast, which was easy to miss); the prop still
         // glows in the scene behind it. A killing event shows its
@@ -843,6 +897,106 @@ export class App {
     this.afterEventModal = null;
     if (this.canResumeExplore()) this.explore?.resume();
     if (after) after();
+  }
+
+  /**
+   * Figure Four trap (Dec 22): the choice card. Same blocking rules as
+   * the event modal (walking paused, clearing frozen), but the engine
+   * has NOT resolved anything — each button is a real decision fed back
+   * into the trap state machine, and the card re-renders with the
+   * roll, the result, and the next set of choices. When the trap
+   * concludes, the card becomes a final beat with one Continue, exactly
+   * like the event modal; if the fall killed the hero, the defeat
+   * panel waits behind that Continue.
+   */
+  private showTrapModal(trap: FigureFourTrap): void {
+    this.activeTrap = trap;
+    this.trapDied = false;
+    this.eventModalOpen = true;
+    this.explore?.pause();
+    this.renderTrapCard();
+  }
+
+  private renderTrapCard(): void {
+    const trap = this.activeTrap;
+    if (!trap || !this.player) return;
+    const view = trap.view();
+    this.root.querySelector("#trap-overlay")?.remove();
+
+    const rows: string[] = [];
+    if (view.hpAfter < view.hpBefore)
+      rows.push(
+        `<div class="event-outcome-row harm"><span class="event-outcome-delta">−${view.hpBefore - view.hpAfter} HP</span><span class="event-outcome-range">HP ${view.hpBefore} → ${view.hpAfter}</span></div>`
+      );
+    else if (trap.done && trap.passed)
+      rows.push(
+        `<div class="event-outcome-row benefit"><span class="event-outcome-note">You made it through</span></div>`
+      );
+    else if (trap.done)
+      rows.push(
+        `<div class="event-outcome-row neutral"><span class="event-outcome-note">You walk away — HP and gold unchanged</span></div>`
+      );
+
+    const buttons = trap.done
+      ? `<button class="btn event-continue" id="trap-continue-btn">Continue</button>`
+      : `<div class="event-choices">${view.choices
+          .map(
+            (c) =>
+              `<button class="btn trap-choice" id="trap-choice-${c.id}">${esc(c.label)}<span class="trap-choice-detail">${esc(c.detail)}</span></button>`
+          )
+          .join("")}</div>`;
+
+    const overlay = document.createElement("div");
+    overlay.id = "trap-overlay";
+    overlay.className = `tone-${view.tone}`;
+    overlay.innerHTML = `
+      <div class="event-card" role="dialog" aria-modal="true" aria-label="The Stone Plate">
+        <div class="event-glyph tone-${view.tone}">${eventGlyphSvg(view.tone)}</div>
+        <h2 class="event-title">${esc(view.title)}</h2>
+        <p class="event-desc">${esc(view.description)}</p>
+        ${view.checkLine ? `<p class="event-check">${esc(view.checkLine)}</p>` : ""}
+        ${view.outcome ? `<p class="event-outcome-text">${esc(view.outcome)}</p>` : ""}
+        ${rows.join("")}
+        ${buttons}
+      </div>
+    `;
+    this.root.appendChild(overlay);
+    if (trap.done) {
+      overlay.querySelector("#trap-continue-btn")!.addEventListener("click", () => this.dismissTrapModal());
+    } else {
+      for (const c of view.choices) {
+        overlay
+          .querySelector(`#trap-choice-${c.id}`)!
+          .addEventListener("click", () => this.onTrapChoice(c.id));
+      }
+    }
+  }
+
+  /** A trap choice was tapped: feed it to the state machine, journal
+   *  the result, refresh the bars, and re-render the card (or its
+   *  final Continue beat when the encounter has concluded). */
+  private onTrapChoice(id: "inspect" | "study" | "ease" | "shove" | "squeeze" | "leave"): void {
+    const trap = this.activeTrap;
+    if (!trap || trap.done) return;
+    const res = trap.choose(id);
+    this.journal.addMany(res.lines);
+    this.updateAdventureBars();
+    const view = trap.view();
+    if (view.hpAfter < view.hpBefore) this.flashEventTone("harm");
+    else if (res.done && res.passed) this.flashEventTone("benefit");
+    if (res.playerDied) this.trapDied = true;
+    this.renderTrapCard();
+  }
+
+  /** Trap Continue tapped: unblock walking; defeat follows if it killed. */
+  private dismissTrapModal(): void {
+    this.root.querySelector("#trap-overlay")?.remove();
+    this.eventModalOpen = false;
+    this.activeTrap = null;
+    const died = this.trapDied;
+    this.trapDied = false;
+    if (this.canResumeExplore()) this.explore?.resume();
+    if (died) this.showAdventureDefeat();
   }
 
   /**

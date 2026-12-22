@@ -760,6 +760,15 @@ body {
 .action-footer .walk-hint {
   margin: 6px 0 0;
 }
+
+/* Figure Four test entry (Dec 22): a small secondary button centered
+   under Begin on the creation screen — a test shortcut, kept quiet so
+   the start screen still reads as Begin-first. */
+.test-entry {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
 /* Character-sheet Back button gets the same treatment inside its
    own scrollable overlay. */
 #sheet-back-btn,
@@ -1351,7 +1360,8 @@ body {
    Tone drives the accent: harm red, benefit gold-green glow, neutral
    plain. Type is sized so every line reads whole on a phone portrait
    screen — no scrolling inside the card. */
-#event-overlay {
+#event-overlay,
+#trap-overlay {
   position: fixed;
   inset: 0;
   z-index: 60;
@@ -1383,11 +1393,13 @@ body {
   from { opacity: 0; transform: scale(0.94) translateY(8px); }
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
-#event-overlay.tone-harm .event-card {
+#event-overlay.tone-harm .event-card,
+#trap-overlay.tone-harm .event-card {
   border-color: var(--red);
   animation: event-card-in 0.22s ease, event-border-pulse-harm 0.9s ease 0.22s 2;
 }
-#event-overlay.tone-benefit .event-card {
+#event-overlay.tone-benefit .event-card,
+#trap-overlay.tone-benefit .event-card {
   border-color: var(--gold);
   animation: event-card-in 0.22s ease, event-border-pulse-benefit 0.9s ease 0.22s 2;
 }
@@ -1421,7 +1433,8 @@ body {
   line-height: 1.15;
   margin-top: 4px;
 }
-#event-overlay.tone-harm .event-title { color: #e05244; }
+#event-overlay.tone-harm .event-title,
+#trap-overlay.tone-harm .event-title { color: #e05244; }
 .event-desc {
   font-size: 1.02rem;
   line-height: 1.35;
@@ -1473,6 +1486,30 @@ body {
   margin-top: 14px;
   min-height: 54px;
   font-size: 1.15rem;
+}
+
+/* Figure Four trap choices (Dec 22): the event card's buttons become
+   the encounter itself — one decision per row, its check or risk in
+   small print underneath so the choice is informed, not a guess. */
+.event-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+.trap-choice {
+  width: 100%;
+  min-height: 52px;
+  text-align: left;
+  font-size: 1.05rem;
+  line-height: 1.25;
+}
+.trap-choice-detail {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.8rem;
+  font-weight: 400;
+  opacity: 0.75;
 }
 
 /* Tone flash on the hero/scene when an event fires (class lives ~1.1s

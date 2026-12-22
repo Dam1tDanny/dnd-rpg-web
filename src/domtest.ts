@@ -110,6 +110,13 @@ check("2D fallback: unavailable note journaled", text().includes("3D view unavai
 async function walkToCombat(): Promise<boolean> {
   let walks = 0;
   while (!root.querySelector("#attack-btn") && walks < 60) {
+    // Figure Four trap card (Dec 22): leave the plate, then Continue.
+    if (root.querySelector("#trap-overlay")) {
+      if (root.querySelector("#trap-continue-btn")) {
+        if (!click("#trap-continue-btn")) return false;
+      } else if (!click("#trap-choice-leave")) return false;
+      continue;
+    }
     // Event modal (Dec 19): walking is blocked until Continue —
     // dismiss it like a player would, then keep walking.
     if (root.querySelector("#event-overlay")) {
@@ -620,6 +627,45 @@ if (abilityBtn) {
   }
   check("3D: fled second fight to Continue", click2("#continue-btn") && !!root2.querySelector(".explore3d"));
   check("3D: scene never disposed mid-run", fake.disposes === 0);
+}
+
+// ---- Figure Four test entry (Dec 22) ----
+// Danny didn't want to walk randomly until the 1-in-4 trap event fired
+// just to test it: the creation screen carries a discreet secondary
+// "Test: Figure Four Trap" button that starts a run with the picked
+// hero and drops straight into the unresolved trap card. Driven on its
+// own App/root so the seeded main flow above is untouched.
+{
+  const root3 = document.createElement("div");
+  document.body.appendChild(root3);
+  const text3 = () => root3.textContent ?? "";
+  const click3 = (sel: string): boolean => {
+    const el = root3.querySelector(sel) as HTMLElement | null;
+    if (!el) return false;
+    el.click();
+    return true;
+  };
+
+  new App(root3).start();
+  check("trap test: button on creation screen", !!root3.querySelector("#test-trap-btn"));
+  check("trap test: button names the trap",
+    (root3.querySelector("#test-trap-btn")?.textContent ?? "").includes("Figure Four"));
+  check("trap test: button starts a run", click3("#test-trap-btn"));
+  check("trap test: adventure screen underneath", !!root3.querySelector("#walk-btn"));
+  check("trap test: card opens unresolved (choices, no Continue)",
+    !!root3.querySelector("#trap-overlay") &&
+    !!root3.querySelector("#trap-choice-inspect") &&
+    !!root3.querySelector("#trap-choice-study") &&
+    !!root3.querySelector("#trap-choice-shove") &&
+    !!root3.querySelector("#trap-choice-leave") &&
+    !root3.querySelector("#trap-continue-btn"));
+  check("trap test: no walking happened first",
+    root3.querySelector("#adv-dist")?.textContent === "0");
+  check("trap test: start lines journaled", text3().includes("massive stone plate blocks the corridor"));
+  check("trap test: leave the plate", click3("#trap-choice-leave"));
+  check("trap test: Continue after leaving", click3("#trap-continue-btn"));
+  check("trap test: card dismissed, adventure continues",
+    !root3.querySelector("#trap-overlay") && !!root3.querySelector("#walk-btn"));
 }
 
 console.log(failed ? "\nUI TEST: FAILURES PRESENT" : "\nUI TEST: ALL GREEN");

@@ -43,10 +43,30 @@ const KIND_BY_DESC: [string, string][] = [
 const seen = new Map<string, { tone: string; title: string }>();
 let blockedChecked = false;
 let artChecked = false;
+let trapSeen = false;
+let trapChecked = false;
 let steps = 0;
 
-while (seen.size < 3 && steps < 900) {
+while ((seen.size < 3 || !trapSeen) && steps < 1500) {
   steps++;
+  // Figure Four trap card (Dec 22): choices, not a Continue — leave
+  // the plate like a cautious player, then take the final beat.
+  const trapOverlay = q("#trap-overlay");
+  if (trapOverlay) {
+    trapSeen = true;
+    if (!trapChecked) {
+      trapChecked = true;
+      check("figure four trap: choice card offers inspect, shove and leave",
+        !!q("#trap-choice-inspect") && !!q("#trap-choice-shove") && !!q("#trap-choice-leave"));
+      const distBefore = q("#adv-dist")?.textContent;
+      click("#walk-btn");
+      check("walk blocked while trap card open",
+        q("#adv-dist")?.textContent === distBefore && !!q("#trap-overlay"));
+    }
+    if (q("#trap-continue-btn")) click("#trap-continue-btn");
+    else click("#trap-choice-leave");
+    continue;
+  }
   const overlay = q("#event-overlay");
   if (overlay) {
     const desc = overlay.querySelector(".event-desc")?.textContent ?? "";
@@ -101,6 +121,7 @@ while (seen.size < 3 && steps < 900) {
 }
 
 for (const [kind, info] of seen) console.log(`  saw ${kind}: tone=${info.tone} title="${info.title}"`);
+check("figure four trap presented a choice card", trapSeen);
 check("all three event kinds presented a modal", seen.size === 3);
 check("trapped chest modal seen (harm or benefit)", seen.has("trapped_chest"));
 check("fountain modal seen", seen.has("mysterious_fountain"));

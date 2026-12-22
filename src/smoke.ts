@@ -10,6 +10,7 @@ import { setSeed } from "./game/rng.js";
 import { Character } from "./game/character.js";
 import { Combat } from "./game/combat.js";
 import { AdventureEngine } from "./game/engine.js";
+import { FigureFourTrap, FIGURE_FOUR } from "./game/trap.js";
 import { ENCOUNTER_TABLES, getBiomeMonster, type Monster } from "./game/registries.js";
 import { BattleGrid, chebyshev, PLAYER_MOVE } from "./game/grid.js";
 
@@ -460,6 +461,139 @@ check("environmental events actually triggered", events > 0);
     }
   }
   check("walk-event damage at low HP kills and ends the run", diedByEvent);
+}
+
+// --- Figure Four Collapse the Floor trap (Dec 22: a real trap the
+// player navigates, not a one-roll event). Source numbers are Danny's
+// PDF: Perception/Investigation DC 14, squeeze DC 10, save DC 15 at
+// the plate, 6d6 on a failed save. Checks roll on the matching ability
+// mods and the fall goes through takeDamage like all other damage.
+{
+  console.log("--- figure four trap (interactive encounter) ---");
+  check(
+    "trap DCs match the source (14/14/10, save 15, 6d6)",
+    FIGURE_FOUR.perceptionDc === 14 &&
+      FIGURE_FOUR.investigationDc === 14 &&
+      FIGURE_FOUR.squeezeDc === 10 &&
+      FIGURE_FOUR.saveDc === 15 &&
+      FIGURE_FOUR.fallDice === 6 &&
+      FIGURE_FOUR.fallSides === 6
+  );
+
+  // Opening offer: inspect / study / ease / shove / leave, unresolved.
+  setSeed(4242);
+  const scout = new Character("Scout", "Human", "Rogue");
+  const t0 = new FigureFourTrap(scout);
+  const openIds = t0.view().choices.map((c) => c.id);
+  check(
+    "trap opens with inspect/study/ease/shove/leave choices",
+    ["inspect", "study", "ease", "shove", "leave"].every((id) => openIds.includes(id as never)) &&
+      !t0.done &&
+      t0.view().checkLine === null
+  );
+
+  // Walking away ends it cleanly: not passed, no damage.
+  const left = t0.choose("leave");
+  check(
+    "leaving the plate ends the encounter unharmed",
+    left.done && !left.passed && !left.playerDied && scout.hp === scout.maxHp && t0.view().choices.length === 0
+  );
+
+  // The careful path across seeds: study until the mechanism is known
+  // (retries allowed), ease to half-open, squeeze until through. A
+  // clean run takes NO damage — restraint is the intended solve.
+  let cleanRuns = 0;
+  for (let seed = 0; seed < 40; seed++) {
+    setSeed(91000 + seed);
+    const hero = new Character("Careful", "Elf", "Rogue");
+    const trap = new FigureFourTrap(hero);
+    let guard = 0;
+    while (trap.view().choices.some((c) => c.id === "study") && guard++ < 40) trap.choose("study");
+    // Study may or may not have landed; easing blind must still work.
+    trap.choose("ease");
+    const halfIds = trap.view().choices.map((c) => c.id);
+    if (!halfIds.includes("squeeze")) continue;
+    guard = 0;
+    let step = trap.choose("squeeze");
+    while (!step.done && guard++ < 60) step = trap.choose("squeeze");
+    if (step.done && step.passed && hero.hp === hero.maxHp) cleanRuns++;
+  }
+  check("careful path (ease + squeeze) gets through unharmed", cleanRuns >= 20);
+
+  // Investigation success removes the study choice and teaches the
+  // half-open secret in the description.
+  {
+    let taught = false;
+    for (let seed = 0; seed < 60 && !taught; seed++) {
+      setSeed(95000 + seed);
+      const hero = new Character("Scholar", "Human", "Wizard");
+      const trap = new FigureFourTrap(hero);
+      let guard = 0;
+      while (guard++ < 40) {
+        trap.choose("study");
+        if (!trap.view().choices.some((c) => c.id === "study")) {
+          taught = trap.view().description.includes("PAST half-open");
+          break;
+        }
+      }
+    }
+    check("investigation success teaches the half-open secret", taught);
+  }
+
+  // The shove across seeds: the trap trips, the DC 15 save decides.
+  // Success = through unharmed; failure = 6d6 through takeDamage
+  // (HP drops, or the fall kills / Half-Orc-style saves apply inside
+  // takeDamage). Both outcomes must occur.
+  let saveMade = 0;
+  let saveFailed = 0;
+  for (let seed = 0; seed < 60; seed++) {
+    setSeed(97000 + seed);
+    const hero = new Character("Bold", "Human", "Fighter");
+    const trap = new FigureFourTrap(hero);
+    const step = trap.choose("shove");
+    if (!step.done) continue;
+    if (step.passed && hero.hp === hero.maxHp && !step.playerDied) saveMade++;
+    else if (hero.hp < hero.maxHp || step.playerDied) saveFailed++;
+  }
+  check("shoving trips the trap; the DC 15 save decides (both outcomes seen)", saveMade > 0 && saveFailed > 0);
+
+  // A fall that kills ends the run through the trap, and a Half-Orc's
+  // Relentless Endurance still saves them inside takeDamage.
+  {
+    let orcSaved = false;
+    for (let seed = 0; seed < 80 && !orcSaved; seed++) {
+      setSeed(99000 + seed);
+      const orc = new Character("Stubborn", "Half-Orc", "Fighter");
+      orc.hp = 4; // any failed save is lethal without the trait
+      const trap = new FigureFourTrap(orc);
+      const step = trap.choose("shove");
+      if (step.done && !step.playerDied && orc.hp === 1 && orc.relentlessEnduranceUsed) orcSaved = true;
+    }
+    check("lethal fall triggers Half-Orc Relentless Endurance (drops to 1 HP)", orcSaved);
+  }
+
+  // Engine integration: walking surfaces the trap as WalkResult.trap,
+  // mutually exclusive with event/monster, and never pre-resolved.
+  {
+    let trapWalks = 0;
+    let exclusive = true;
+    for (let seed = 0; seed < 30 && trapWalks < 3; seed++) {
+      setSeed(120000 + seed);
+      const hero = new Character("Walker", "Human", "Fighter");
+      const eng = new AdventureEngine(hero);
+      for (let i = 0; i < 200 && trapWalks < 3; i++) {
+        hero.hp = hero.maxHp;
+        const r = eng.walk(80);
+        if (r.trap) {
+          trapWalks++;
+          if (r.event !== null || r.monster !== null) exclusive = false;
+          if (r.trap.done) exclusive = false; // must arrive unresolved
+          r.trap.choose("leave");
+        }
+      }
+    }
+    check("engine surfaces the figure four as an unresolved WalkResult.trap", trapWalks >= 3 && exclusive);
+  }
 }
 
 console.log(process.exitCode ? "\nSMOKE TEST: FAILURES PRESENT" : "\nSMOKE TEST: ALL GREEN");

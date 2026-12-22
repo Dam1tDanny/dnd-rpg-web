@@ -7,6 +7,7 @@
 import { randint, choice, rollDice } from "./rng.js";
 import type { Character } from "./character.js";
 import { getBiomeMonster, type Monster } from "./registries.js";
+import { FigureFourTrap } from "./trap.js";
 
 export interface WalkResult {
   /** Journal lines describing what happened on this walk. */
@@ -22,6 +23,14 @@ export interface WalkResult {
    * as a blocking modal. Journal lines stay the detailed record.
    */
   event: WalkEvent | null;
+  /**
+   * Non-null when the Figure Four trap fired on this walk. Unlike the
+   * events above it is NOT resolved yet: it's a live encounter the UI
+   * drives choice by choice (Dec 22 — Danny: "a real trap for a player
+   * to navigate, not just a trapped chest sprung"). Mutually exclusive
+   * with `monster` and `event`.
+   */
+  trap: FigureFourTrap | null;
 }
 
 /** Harm = red treatment, benefit = glow, neutral = plain. */
@@ -63,18 +72,20 @@ export class AdventureEngine {
     const lines: string[] = [];
     // A dead hero doesn't walk: once event damage ends the run, further
     // walk chunks (e.g. 3D distance still draining) are no-ops.
-    if (this.player.dead) return { lines, monster: null, playerDied: true, event: null };
+    if (this.player.dead) return { lines, monster: null, playerDied: true, event: null, trap: null };
     this.totalDistance += meters;
     this.distanceSinceTrigger += meters;
     lines.push(`👟 Walked ${meters}m. (Total: ${this.totalDistance}m)`);
 
     let monster: Monster | null = null;
     let event: WalkEvent | null = null;
+    let trap: FigureFourTrap | null = null;
     if (this.distanceSinceTrigger >= this.nextTriggerTarget) {
       const result = this.evaluateLocationNode();
       lines.push(...result.lines);
       monster = result.monster;
       event = result.event;
+      trap = result.trap;
     }
     // Environmental-event damage can kill outside combat; surface it the
     // same way combat death does so the UI ends the run.
@@ -83,15 +94,16 @@ export class AdventureEngine {
       monster = null;
       lines.push("💀 DEFEAT... The wilds claim you where you fall.");
     }
-    return { lines, monster, playerDied, event };
+    return { lines, monster, playerDied, event, trap };
   }
 
-  private evaluateLocationNode(): { lines: string[]; monster: Monster | null; event: WalkEvent | null } {
+  private evaluateLocationNode(): { lines: string[]; monster: Monster | null; event: WalkEvent | null; trap: FigureFourTrap | null } {
     const lines: string[] = ["🎲 [Distance target hit! Resolving encounter...]"];
     const spawnChance = randint(1, 100);
 
     let monster: Monster | null = null;
     let event: WalkEvent | null = null;
+    let trap: FigureFourTrap | null = null;
     if (spawnChance <= 60) {
       monster = getBiomeMonster(this.currentBiome, this.totalDistance);
       if (!monster) lines.push("🌿 The wind blows, but nothing approaches.");
@@ -101,15 +113,24 @@ export class AdventureEngine {
       const env = this.environmentalEvent();
       lines.push(...env.lines);
       event = env.event;
+      trap = env.trap;
       this.distanceSinceTrigger = 0;
       this.nextTriggerTarget = randint(150, 300);
     }
-    return { lines, monster, event };
+    return { lines, monster, event, trap };
   }
 
-  private environmentalEvent(): { lines: string[]; event: WalkEvent } {
+  private environmentalEvent(): { lines: string[]; event: WalkEvent | null; trap: FigureFourTrap | null } {
     const lines: string[] = ["--------------------------------------------------"];
-    const event = choice(["trapped_chest", "mysterious_fountain", "ancient_runes"] as const);
+    const event = choice(["trapped_chest", "mysterious_fountain", "ancient_runes", "figure_four"] as const);
+    // The Figure Four is not resolved here — it returns as a live
+    // encounter for the UI to drive (see trap.ts). No trailing
+    // separator: its journal story continues in the modal.
+    if (event === "figure_four") {
+      const trap = new FigureFourTrap(this.player);
+      lines.push(...trap.startLines());
+      return { lines, event: null, trap };
+    }
     // Snapshot before the event resolves: the modal shows before -> after
     // (actual deltas, so Barbarian soak / ward absorption read honestly).
     const hpBefore = this.player.hp;
@@ -240,6 +261,7 @@ export class AdventureEngine {
         goldBefore,
         goldAfter: this.player.gold,
       },
+      trap: null,
     };
   }
 }

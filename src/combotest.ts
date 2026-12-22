@@ -418,6 +418,16 @@ async function clampedTapUiCheck(): Promise<void> {
     const faceBtn = () => root.querySelector<HTMLButtonElement>("#face-btn");
     let guard = 0;
     while (guard++ < 80) {
+      if (root.querySelector("#trap-continue-btn")) {
+        root.querySelector<HTMLElement>("#trap-continue-btn")!.click();
+        await sleep(5);
+        continue;
+      }
+      if (root.querySelector("#trap-choice-leave")) {
+        root.querySelector<HTMLElement>("#trap-choice-leave")!.click();
+        await sleep(5);
+        continue;
+      }
       if (root.querySelector("#event-continue-btn")) {
         root.querySelector<HTMLElement>("#event-continue-btn")!.click();
         await sleep(5);
@@ -540,6 +550,14 @@ async function uiCombo(species: string, cls: string, comboIdx: number): Promise<
       const walkToCombat = async (): Promise<boolean> => {
         let walks = 0;
         while (!q("#attack-btn") && !q("#retry-btn") && walks < 100) {
+          // Figure Four trap card (Dec 22): leave the plate, then Continue.
+          if (q("#trap-overlay")) {
+            if (q("#trap-continue-btn")) {
+              if (!click("#trap-continue-btn")) return false;
+            } else if (!click("#trap-choice-leave")) return false;
+            await sleep(5);
+            continue;
+          }
           // Event modal (Dec 19): walking is blocked until Continue —
           // dismiss it like a player would, then keep walking.
           if (q("#event-overlay")) {
