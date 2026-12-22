@@ -25,7 +25,4 @@
 - `npm run combotest` — ALL GREEN, 108/108, 0 failures (same harness adaptation).
 
 ## Build
-`dnd-rpg-web-alpha.html` rebuilt: 2,091,227 bytes (was 2,079,863). NOT pushed to GitHub/itch — awaiting Danny's phone test.
-
-## Verify fast on the phone
-Open the local test file, Begin, and walk (2D taps are fastest). Events fire on the distance trigger; the Figure Four is 1-in-4 of environmental events, so it may take a few minutes of walking. On the card: try Inspect/Study first, then Ease → Squeeze for the clean solve — or Shove it for the full collapse (best tested at full HP; 6d6 is no joke at level 1).
+Pushed live Dec 22, 2026 on Danny's approval ("The trap works push the build. It feels real too"): GitHub and itch.io both verified at 2,091,725 bytes. The creation-screen "🧪 Test: Figure Four Trap" direct-entry button (added so Danny could test without walking to a 1-in-4 event) shipped in the live build.

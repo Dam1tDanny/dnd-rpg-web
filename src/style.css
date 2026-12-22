@@ -761,14 +761,6 @@ body {
   margin: 6px 0 0;
 }
 
-/* Figure Four test entry (Dec 22): a small secondary button centered
-   under Begin on the creation screen — a test shortcut, kept quiet so
-   the start screen still reads as Begin-first. */
-.test-entry {
-  display: flex;
-  justify-content: center;
-  margin-top: 8px;
-}
 /* Character-sheet Back button gets the same treatment inside its
    own scrollable overlay. */
 #sheet-back-btn,

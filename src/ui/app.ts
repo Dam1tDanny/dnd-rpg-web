@@ -340,7 +340,6 @@ export class App {
 
       <div class="action-footer">
         <button class="btn" id="begin-btn">⚔️ Begin Adventure</button>
-        <div class="test-entry"><button class="btn secondary btn-small" id="test-trap-btn">🧪 Test: Figure Four Trap</button></div>
       </div>
     `;
 
@@ -381,14 +380,9 @@ export class App {
       );
       this.showAdventure();
     });
-
-    this.root.querySelector("#test-trap-btn")!.addEventListener("click", () => {
-      this.startTrapTest();
-    });
   }
 
-  /** Fresh hero + engine and a clean slate, shared by Begin and the
-   *  Figure Four test entry so both start runs identically. */
+  /** Fresh hero + engine and a clean slate for a new run (Begin). */
   private startRun(): void {
     this.player = new Character(this.heroName, this.pickedSpecies, this.pickedClass);
     this.engine = new AdventureEngine(this.player);
@@ -398,24 +392,6 @@ export class App {
     this.npcLineIndex = 0;
     this.exploreUnavailableNoted = false;
     this.journal.clear();
-  }
-
-  /**
-   * Figure Four test entry (Dec 22): Danny didn't want to walk around
-   * randomly until the 1-in-4 event fired just to try the trap. Starts
-   * a normal run with the picked hero, then presents the trap card
-   * unresolved — the trap's own start lines in the journal and the same
-   * live state machine as when it fires on a walk. Normal event pacing
-   * is untouched; this entry only exists on the creation screen.
-   */
-  private startTrapTest(): void {
-    this.startRun();
-    const player = this.player;
-    if (!player) return;
-    const trap = new FigureFourTrap(player);
-    this.journal.addMany(trap.startLines());
-    this.showAdventure();
-    this.showTrapModal(trap);
   }
 
   /** Live hero-stat preview under the pickers. */
