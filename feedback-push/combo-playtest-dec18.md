@@ -33,15 +33,15 @@ Combat A monster + outcome per combo:
 - Human Fighter: vs Goblin Scout — won A; fled B
 - Human Barbarian: vs Goblin Scout — won A; died fleeing B
 - Human Rogue: vs Dire Wolf — died in fight A (death floor verified)
-- Human Wizard: vs Goblin Scout — died in fight A (death floor verified)
+- Human Wizard: vs Goblin Scout — won A; fled B
 - Human Cleric: vs Dire Wolf — died in fight A (death floor verified)
 - Human Paladin: vs Goblin Scout — won A; fled B
-- Human Ranger: vs Goblin Scout — won A; fled B
+- Human Ranger: vs Goblin Scout — died in fight A (death floor verified)
 - Human Warlock: vs Owlbear — died in fight A (death floor verified)
 - Human Druid: vs Dire Wolf — died in fight A (death floor verified)
 - Human Monk: vs Goblin Scout — died in fight A (death floor verified)
 - Human Bard: vs Goblin Scout — died in fight A (death floor verified)
-- Human Sorcerer: vs Goblin Scout — won A; died fleeing B
+- Human Sorcerer: vs Goblin Scout — won fight A; no second combat for flee test
 - Elf Fighter: vs Goblin Scout — died in fight A (death floor verified)
 - Elf Barbarian: vs Goblin Scout — won A; fled B
 - Elf Rogue: vs Dire Wolf — died in fight A (death floor verified)
@@ -57,15 +57,15 @@ Combat A monster + outcome per combo:
 - Dwarf Fighter: vs Dire Wolf — died in fight A (death floor verified)
 - Dwarf Barbarian: vs Dire Wolf — won A; fled B
 - Dwarf Rogue: vs Dire Wolf — died in fight A (death floor verified)
-- Dwarf Wizard: vs Goblin Scout — won A; fled B
+- Dwarf Wizard: vs Goblin Scout — died in fight A (death floor verified)
 - Dwarf Cleric: vs Goblin Scout — died in fight A (death floor verified)
 - Dwarf Paladin: vs Dire Wolf — died in fight A (death floor verified)
-- Dwarf Ranger: vs Goblin Scout — won A; fled B
+- Dwarf Ranger: vs Goblin Scout — died in fight A (death floor verified)
 - Dwarf Warlock: vs Dire Wolf — died in fight A (death floor verified)
 - Dwarf Druid: vs Goblin Scout — won A; fled B
 - Dwarf Monk: vs Goblin Scout — died in fight A (death floor verified)
 - Dwarf Bard: vs Goblin Scout — won A; fled B
-- Dwarf Sorcerer: vs Goblin Scout — died in fight A (death floor verified)
+- Dwarf Sorcerer: vs Goblin Scout — won A; fled B
 - Halfling Fighter: vs Goblin Scout — died in fight A (death floor verified)
 - Halfling Barbarian: vs Dire Wolf — died in fight A (death floor verified)
 - Halfling Rogue: vs Dire Wolf — won A; fled B
@@ -73,15 +73,15 @@ Combat A monster + outcome per combo:
 - Halfling Cleric: vs Owlbear — died in fight A (death floor verified)
 - Halfling Paladin: vs Dire Wolf — died in fight A (death floor verified)
 - Halfling Ranger: vs Dire Wolf — won A; fled B
-- Halfling Warlock: vs Goblin Scout — died in fight A (death floor verified)
+- Halfling Warlock: vs Goblin Scout — won A; fled B
 - Halfling Druid: vs Dire Wolf — died in fight A (death floor verified)
 - Halfling Monk: vs Dire Wolf — died in fight A (death floor verified)
 - Halfling Bard: vs Goblin Scout — died in fight A (death floor verified)
-- Halfling Sorcerer: vs Goblin Scout — died in fight A (death floor verified)
+- Halfling Sorcerer: vs Goblin Scout — won A; fled B
 - Dragonborn Fighter: vs Goblin Scout — won A; fled B
 - Dragonborn Barbarian: vs Goblin Scout — won A; died fleeing B
 - Dragonborn Rogue: vs Dire Wolf — died in fight A (death floor verified)
-- Dragonborn Wizard: vs Goblin Scout — won A; fled B
+- Dragonborn Wizard: vs Goblin Scout — died in fight A (death floor verified)
 - Dragonborn Cleric: vs Dire Wolf — died in fight A (death floor verified)
 - Dragonborn Paladin: vs Dire Wolf — died in fight A (death floor verified)
 - Dragonborn Ranger: vs Dire Wolf — died in fight A (death floor verified)
@@ -96,8 +96,8 @@ Combat A monster + outcome per combo:
 - Tiefling Wizard: vs Goblin Scout — won A; died fleeing B
 - Tiefling Cleric: vs Dire Wolf — died in fight A (death floor verified)
 - Tiefling Paladin: vs Goblin Scout — died in fight A (death floor verified)
-- Tiefling Ranger: vs Goblin Scout — won A; fled B
-- Tiefling Warlock: vs Dire Wolf — won A; died fleeing B
+- Tiefling Ranger: vs Goblin Scout — won A; died fleeing B
+- Tiefling Warlock: vs Dire Wolf — died in fight A (death floor verified)
 - Tiefling Druid: vs Goblin Scout — won A; fled B
 - Tiefling Monk: vs Dire Wolf — died in fight A (death floor verified)
 - Tiefling Bard: vs Goblin Scout — won A; died fleeing B
@@ -108,7 +108,7 @@ Combat A monster + outcome per combo:
 - Gnome Wizard: vs Goblin Scout — won A; fled B
 - Gnome Cleric: vs Goblin Scout — died in fight A (death floor verified)
 - Gnome Paladin: vs Dire Wolf — died in fight A (death floor verified)
-- Gnome Ranger: vs Goblin Scout — won fight A; no second combat for flee test
+- Gnome Ranger: vs Goblin Scout — died in fight A (death floor verified)
 - Gnome Warlock: vs Goblin Scout — died in fight A (death floor verified)
 - Gnome Druid: vs Goblin Scout — won A; fled B
 - Gnome Monk: vs Dire Wolf — won A; died fleeing B
@@ -120,8 +120,8 @@ Combat A monster + outcome per combo:
 - Half-Orc Wizard: vs Dire Wolf — died in fight A (death floor verified)
 - Half-Orc Cleric: vs Dire Wolf — died in fight A (death floor verified)
 - Half-Orc Paladin: vs Dire Wolf — died in fight A (death floor verified)
-- Half-Orc Ranger: vs Dire Wolf — died in fight A (death floor verified)
-- Half-Orc Warlock: vs Dire Wolf — died in fight A (death floor verified)
+- Half-Orc Ranger: vs Dire Wolf — won A; fled B
+- Half-Orc Warlock: vs Dire Wolf — won A; fled B
 - Half-Orc Druid: vs Dire Wolf — died in fight A (death floor verified)
 - Half-Orc Monk: vs Goblin Scout — won A; fled B
 - Half-Orc Bard: vs Dire Wolf — died in fight A (death floor verified)
@@ -133,7 +133,7 @@ Combat A monster + outcome per combo:
 - Aasimar Cleric: vs Goblin Scout — won A; fled B
 - Aasimar Paladin: vs Dire Wolf — died in fight A (death floor verified)
 - Aasimar Ranger: vs Goblin Scout — won A; fled B
-- Aasimar Warlock: vs Goblin Scout — won A; died fleeing B
+- Aasimar Warlock: vs Goblin Scout — won A; fled B
 - Aasimar Druid: vs Dire Wolf — won A; fled B
 - Aasimar Monk: vs Dire Wolf — died in fight A (death floor verified)
 - Aasimar Bard: vs Goblin Scout — died in fight A (death floor verified)
@@ -145,6 +145,6 @@ None.
 
 ## Notes
 
-None.
+- ui Dragonborn/Sorcerer: breath not exercised in UI fight (hero may have died first)
 
-Runtime: 107s
+Runtime: 106s

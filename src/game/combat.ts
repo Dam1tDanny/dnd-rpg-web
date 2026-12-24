@@ -249,8 +249,9 @@ export class Combat {
     lines.push(`🐾 The ${this.monster.name} attacks!`);
 
     // The monster rushes you first (up to 4 squares), then strikes only if
-    // it reached melee range. A fast hero can kite for a turn or two — but
-    // the board is small and the monster is faster, so it always catches up.
+    // it reached melee range. Since the Dec 23 arena expansion the hero's
+    // stride is 5, so a hero who broke contact is out of the rush's reach
+    // for the turn — kiting is real — but the clearing's corners end runs.
     if (this.grid.moveMonster()) {
       lines.push(`  👟 The ${this.monster.name} rushes across the battlefield!`);
     }

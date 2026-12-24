@@ -149,7 +149,7 @@ check("Flee rate near the 45% formula (35-55%)", fleeRate > 0.35 && fleeRate < 0
 console.log("--- hidden position model (ex-grid) ---");
 {
   const g = new BattleGrid();
-  check("fight opens at distance 6", g.distance() === 6);
+  check("fight opens at distance 9", g.distance() === 9);
   check("tokens not adjacent at start", !g.adjacent());
   check("chebyshev counts diagonals as 1", chebyshev({ x: 0, y: 0 }, { x: 1, y: 1 }) === 1);
   const reach = g.playerReachable();
@@ -169,8 +169,8 @@ console.log("--- hidden position model (ex-grid) ---");
   check("token actually moved", g.player.x === dest.x && g.player.y === dest.y);
 }
 {
-  // The monster moves 4, the hero 3: a runner buys time but gets caught —
-  // the board is small and the monster cuts corners.
+  // The hero strides 5, the monster rushes 4: a pure runner is faster in
+  // the open, but the 12x12 board's corners close in and it gets caught.
   const g = new BattleGrid();
   let turns = 0;
   while (!g.adjacent() && turns < 30) {
@@ -192,6 +192,24 @@ console.log("--- hidden position model (ex-grid) ---");
   g.movePlayerTo(dests[0].x, dests[0].y);
   const closed = g.moveMonster();
   check("kiting hero denies the turn-1 attack", closed && !g.adjacent());
+}
+{
+  // Dec 23 arena expansion, Danny's exact complaint: a ranged hero who is
+  // already ENGAGED (monster standing next to them) breaks contact with
+  // one full stride — and the monster's whole turn (4-square rush) cannot
+  // put it back in melee range. Before the expansion (stride 3 vs rush 4)
+  // this was impossible from adjacency.
+  const g = new BattleGrid();
+  g.player = { x: 5, y: 6 };
+  g.monster = { x: 5, y: 5 };
+  check("kite setup starts adjacent", g.adjacent());
+  const dests = g.playerReachable();
+  dests.sort((a, b) => chebyshev(b, g.monster) - chebyshev(a, g.monster));
+  g.movePlayerTo(dests[0].x, dests[0].y);
+  check("breaking contact opens 6 squares", g.distance() === 6);
+  const closed = g.moveMonster();
+  check("monster's full rush can't regain melee after a break-contact stride", closed && !g.adjacent());
+  check("monster ends its rush 2 squares out", g.distance() === 2);
 }
 console.log("--- position model x combat integration ---");
 {
@@ -317,7 +335,7 @@ spender.gainXp(100);
 const c2 = new Combat(spender, makeMonster("Goblin Scout"));
 c2.start();
 check("ability available at fight start", spender.availableAbilities().length === 1);
-c2.grid.player = { x: 3, y: 1 }; // sparring distance: right next to the monster
+c2.grid.player = { x: 5, y: 2 }; // sparring distance: right next to the monster
 c2.useAbility("action_surge");
 check("ability spent after use", spender.availableAbilities().length === 0);
 const c3 = new Combat(spender, makeMonster("Goblin Scout"));

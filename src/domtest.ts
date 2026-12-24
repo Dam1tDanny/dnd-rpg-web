@@ -312,10 +312,10 @@ check("wheel reopens after the move (move-then-attack)",
 check("move spent for the round (wheel Move disabled)",
   (root.querySelector('[data-wheel="move"]') as HTMLButtonElement).disabled);
 click("#hero-hint"); // close the wheel again
-// One stride (3 cells) can't cover the opening distance (6): hold ground
+// One stride (5 cells) can't cover the opening distance (9): hold ground
 // and let the monster close, then Attack must be live — range gating now
 // reads arena positions on the hidden model.
-check("attack still gated at distance 3",
+check("attack still gated at distance 4",
   (root.querySelector("#attack-btn") as HTMLButtonElement).disabled);
 click("#wait-btn");
 await sleep(800); // monster's delayed turn: it rushes in
@@ -494,13 +494,26 @@ if (abilityBtn) {
   check("3D: checkpoint toast at 100m", fake.toasts.some((t) => t.html.includes("Checkpoint — 100 m")));
   check("3D: Walked line filtered from journal", !text2().includes("👟 Walked"));
 
+  // Environmental modals (event card, Figure Four trap) pause walking
+  // until dismissed — a player taps through them, so the chunk loops do
+  // the same. (Dec 23: the expanded-arena fight reshuffled the seeded
+  // RNG stream and a modal landed in the second loop below, starving
+  // it of triggers for all 40 chunks.)
+  const dismissWalkBlockers = (): void => {
+    if (root2.querySelector("#trap-continue-btn")) click2("#trap-continue-btn");
+    else if (root2.querySelector("#trap-choice-leave")) click2("#trap-choice-leave");
+    if (root2.querySelector("#event-continue-btn")) click2("#event-continue-btn");
+  };
+
   // Keep walking chunks until a monster is pending (environmental events
   // may fire first; each trigger is 60% monster, so 40 chunks is ample).
   let chunks = 0;
   while (faceBtn()?.disabled && chunks < 40) {
+    dismissWalkBlockers();
     fake.cb!.onDistance(20);
     chunks++;
   }
+  dismissWalkBlockers();
   check(`3D: monster pending after ${chunks} more chunk(s)`, !!faceBtn() && !faceBtn()!.disabled);
   check("3D: Face button names the monster", (faceBtn()?.textContent ?? "").includes("⚔️ Face the"));
   check("3D: encounter ring activated", fake.encounterActive.includes(true));
@@ -614,19 +627,36 @@ if (abilityBtn) {
   // walk to the next pending monster and tap it.
   chunks = 0;
   while (faceBtn()?.disabled && chunks < 40) {
+    dismissWalkBlockers();
     fake.cb!.onDistance(20);
     chunks++;
   }
+  dismissWalkBlockers();
   check(`3D: second monster pending after ${chunks} chunk(s)`, !!faceBtn() && !faceBtn()!.disabled);
   check("3D: Face button opens combat", click2("#face-btn") && !!root2.querySelector("#attack-btn"));
+  let secondFightRetried = false;
   fleeTries = 0;
   while (!root2.querySelector("#continue-btn") && !root2.querySelector("#retry-btn") && fleeTries < 10) {
     if (!click2("#flee-btn")) break;
     await sleep(200);
     fleeTries++;
   }
-  check("3D: fled second fight to Continue", click2("#continue-btn") && !!root2.querySelector(".explore3d"));
-  check("3D: scene never disposed mid-run", fake.disposes === 0);
+  if (root2.querySelector("#continue-btn")) {
+    check("3D: fled second fight to Continue", click2("#continue-btn") && !!root2.querySelector(".explore3d"));
+  } else {
+    // The seeded stream (reshuffled by the Dec 23 arena expansion) has
+    // the hero die on a failed flee before escaping — a legitimate
+    // fight ending, and combotest treats "died fleeing" the same way.
+    // The return-to-clearing plumbing is then the retry path.
+    check("3D: died fleeing second fight — retry offered", !!root2.querySelector("#retry-btn"));
+    secondFightRetried = true;
+    click2("#retry-btn");
+    check("3D: retry returns to the clearing via Begin",
+      click2("#begin-btn") && !!root2.querySelector(".explore3d"));
+  }
+  // A death-retry starts a fresh run, which disposes the old scene
+  // exactly once; an uninterrupted run never disposes it.
+  check("3D: scene never disposed mid-run", fake.disposes === (secondFightRetried ? 1 : 0));
 }
 
 // ---- Figure Four trap: no test-entry button (Dec 22) ----

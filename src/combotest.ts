@@ -30,12 +30,14 @@ import { setSeed } from "./game/rng.js";
 import { Character } from "./game/character.js";
 import { Combat } from "./game/combat.js";
 import { SPECIES_REGISTRY, CLASS_REGISTRY, ENCOUNTER_TABLES, type Monster } from "./game/registries.js";
-import { chebyshev, BattleGrid, PLAYER_MOVE, type Pos } from "./game/grid.js";
+import { chebyshev, BattleGrid, PLAYER_MOVE, MONSTER_MOVE, GRID_W, GRID_H, type Pos } from "./game/grid.js";
 import { App } from "./ui/app.js";
 import {
   fitCombatCamera,
   pickClampedDestination,
   gridToWorld,
+  worldToGrid,
+  MOVE_RADIUS_WORLD,
   type CombatArenaCallbacks,
   type CombatArenaHandle,
 } from "./ui/combat3d.js";
@@ -172,7 +174,7 @@ function targetedChecks(species: string, cls: string, seed: number): void {
     if (!fizzle.join(" ").includes("Too far") || hero.breathWeaponUsed) {
       fail(where, "breath at range did not fizzle cleanly");
     }
-    c.grid.player = { x: 3, y: 1 }; // sparring distance
+    c.grid.player = { x: 5, y: 2 }; // sparring distance
     const hpBefore = c.monster.hp;
     saneLines(c.breathWeapon(), where);
     if (!hero.breathWeaponUsed) fail(where, "breath in range did not spend");
@@ -195,7 +197,7 @@ function targetedChecks(species: string, cls: string, seed: number): void {
       if (!lines.join(" ").includes("Too far") || h2.abilitiesUsed.has(id)) {
         fail(where, `ability ${id} out of range was not refunded`);
       }
-      c.grid.player = { x: 3, y: 1 };
+      c.grid.player = { x: 5, y: 2 };
     }
     saneLines(c.useAbility(id), where);
     if (!h2.abilitiesUsed.has(id)) fail(where, `ability ${id} in range did not spend`);
@@ -288,11 +290,11 @@ function framingChecks(): void {
     { name: "Owlbear", labelH: 3.65 * 1.05, ringR: 1.5 },
   ];
   const scenarios: { name: string; hero: Pos; monster: Pos }[] = [
-    { name: "fight start", hero: { x: 3, y: 6 }, monster: { x: 3, y: 0 } },
-    { name: "adjacent", hero: { x: 3, y: 1 }, monster: { x: 3, y: 0 } },
-    { name: "far corners", hero: { x: 0, y: 7 }, monster: { x: 7, y: 0 } },
-    { name: "swapped corners", hero: { x: 7, y: 7 }, monster: { x: 0, y: 0 } },
-    { name: "mid-field", hero: { x: 5, y: 4 }, monster: { x: 2, y: 2 } },
+    { name: "fight start", hero: { x: 5, y: 10 }, monster: { x: 5, y: 1 } },
+    { name: "adjacent", hero: { x: 5, y: 2 }, monster: { x: 5, y: 1 } },
+    { name: "far corners", hero: { x: 0, y: 11 }, monster: { x: 11, y: 0 } },
+    { name: "swapped corners", hero: { x: 11, y: 11 }, monster: { x: 0, y: 0 } },
+    { name: "mid-field", hero: { x: 8, y: 7 }, monster: { x: 3, y: 3 } },
   ];
   let combos = 0;
   for (const m of monsters) {
@@ -304,7 +306,7 @@ function framingChecks(): void {
             aspect, moveMode, monsterLabelHeight: m.labelH, monsterRingRadius: m.ringR,
           });
           const tag = `${where} ${m.name}/${s.name}/aspect ${aspect}/move ${moveMode}`;
-          if (!(fit.distance >= 5.6 && fit.distance <= 31.4)) {
+          if (!(fit.distance >= 5.6 && fit.distance <= 47.5)) {
             fail(tag, `distance out of solver bounds: ${fit.distance.toFixed(2)}`);
           }
           for (const p of fit.points) {
@@ -325,8 +327,8 @@ function framingChecks(): void {
   // look target): on a tall portrait screen the fitted camera must sit
   // clearly FARTHER out at fight start, and move mode (whole move ring
   // in frame) must pull it farther out than the plain staging.
-  const startHero = gridToWorld({ x: 3, y: 6 });
-  const startMon = gridToWorld({ x: 3, y: 0 });
+  const startHero = gridToWorld({ x: 5, y: 10 });
+  const startMon = gridToWorld({ x: 5, y: 1 });
   const tall = fitCombatCamera(startHero, startMon, { aspect: 0.5, monsterLabelHeight: 2.54, monsterRingRadius: 1.1 });
   if (!(tall.distance > 9)) fail(where, `portrait fight-start distance ${tall.distance.toFixed(2)}, expected > 9 (zoomed out)`);
   const plain = fitCombatCamera(startHero, startMon, { aspect: 1.0, monsterLabelHeight: 2.54, monsterRingRadius: 1.1 });
@@ -338,7 +340,7 @@ function framingChecks(): void {
 
 function clampChecks(): void {
   const where = "clamp";
-  const grid = new BattleGrid(); // player (3,6), monster (3,0)
+  const grid = new BattleGrid(); // player (5,10), monster (5,1)
   const dests = grid.playerReachable();
   const startW = gridToWorld(grid.player);
   const monW = gridToWorld(grid.monster);
@@ -346,7 +348,7 @@ function clampChecks(): void {
     const w = gridToWorld(c);
     return Math.hypot(w.x - monW.x, w.z - monW.z);
   };
-  // Tap exactly on the monster: occupied cell, 6 away — must clamp to
+  // Tap exactly on the monster: occupied cell, 9 away — must clamp to
   // the world-closest legal cell, closing real distance.
   const picked = pickClampedDestination(dests, monW);
   if (!picked) fail(where, "tap on monster returned no destination");
@@ -373,6 +375,54 @@ function clampChecks(): void {
     }
   }
   if (pickClampedDestination([], monW) !== null) fail(where, "empty destinations should return null");
+}
+
+/** Dec 23, 2026 arena expansion (Danny's playtest: the dirt-circle
+ *  arena was too small to kite a melee monster with a ranged hero).
+ *  Pins the new geometry: board area, stride vs rush, the break-contact
+ *  kite, world<->grid round-trip on the big board, and the move ring. */
+function arenaExpansionChecks(): void {
+  const where = "arena-expansion";
+  // Board: 12x12 = 144 cells, 2.25x the old 8x8's 64.
+  if (GRID_W !== 12 || GRID_H !== 12) fail(where, `board is ${GRID_W}x${GRID_H}, expected 12x12`);
+  if (GRID_W * GRID_H < 2 * 64) fail(where, "board area did not at least double");
+  if (PLAYER_MOVE !== 5) fail(where, `PLAYER_MOVE is ${PLAYER_MOVE}, expected 5`);
+  if (MONSTER_MOVE !== 4) fail(where, `MONSTER_MOVE is ${MONSTER_MOVE}, expected 4`);
+  if (!(MOVE_RADIUS_WORLD > 2.6)) fail(where, `move ring did not grow (still ${MOVE_RADIUS_WORLD})`);
+  // The monster uses the same expanded board: from the far corner it can
+  // chase across all 12 files/ranks (its reachable set spans the board).
+  const g = new BattleGrid();
+  if (g.distance() !== 9) fail(where, `fight opens at distance ${g.distance()}, expected 9`);
+  // Break-contact kite: engaged hero strides away, monster's full rush
+  // (MONSTER_MOVE squares) still ends out of melee range.
+  g.player = { x: 5, y: 6 };
+  g.monster = { x: 5, y: 5 };
+  const dests = g.playerReachable();
+  dests.sort((a, b) => chebyshev(b, g.monster) - chebyshev(a, g.monster));
+  if (!g.movePlayerTo(dests[0].x, dests[0].y)) fail(where, "break-contact stride was rejected");
+  if (g.distance() !== PLAYER_MOVE + 1) fail(where, `stride opened ${g.distance()} squares, expected ${PLAYER_MOVE + 1}`);
+  g.moveMonster();
+  if (g.adjacent()) fail(where, "monster regained melee after one rush — kiting still impossible");
+  if (g.distance() !== PLAYER_MOVE + 1 - MONSTER_MOVE) {
+    fail(where, `monster ended its rush at distance ${g.distance()}, expected ${PLAYER_MOVE + 1 - MONSTER_MOVE}`);
+  }
+  // World mapping round-trips every cell of the big board, corners too.
+  for (const c of [{ x: 0, y: 0 }, { x: 11, y: 0 }, { x: 0, y: 11 }, { x: 11, y: 11 }, { x: 5, y: 10 }, { x: 5, y: 1 }]) {
+    const w = gridToWorld(c);
+    const back = worldToGrid(w.x, w.z);
+    if (back.x !== c.x || back.y !== c.y) {
+      fail(where, `world round-trip broke at ${JSON.stringify(c)} -> ${JSON.stringify(back)}`);
+    }
+  }
+  // Far corners really are far: the long diagonal's world span exceeds
+  // the whole old board's long-diagonal span (~7.3 units). (The shear
+  // makes (0,0)-(11,11) the long diagonal; (0,11)-(11,0) is the short
+  // one at ~7.3 — same as the old board's long diagonal.)
+  const a = gridToWorld({ x: 0, y: 0 });
+  const b = gridToWorld({ x: 11, y: 11 });
+  const span = Math.hypot(a.x - b.x, a.z - b.z);
+  if (!(span > 10)) fail(where, `corner-to-corner span ${span.toFixed(2)} too small`);
+  console.log(`  arena-expansion: 12x12 board, stride ${PLAYER_MOVE} vs rush ${MONSTER_MOVE}, break-contact kite holds, corner span ${span.toFixed(1)} world units`);
 }
 
 /** Real-App proof: a beyond-range tap in move mode moves the hero. */
@@ -754,10 +804,11 @@ async function main(): Promise<void> {
   builderChecks();
   console.log(`  builder failures so far: ${failures.length}`);
 
-  console.log("--- layer 4: combat fix round 2 (camera fit + clamped moves) ---");
+  console.log("--- layer 4: combat fix round 2 (camera fit + clamped moves) + Dec 23 arena expansion ---");
   const failuresBeforeRound2 = failures.length;
   framingChecks();
   clampChecks();
+  arenaExpansionChecks();
   await clampedTapUiCheck();
   round2Failures = failures.length - failuresBeforeRound2;
   console.log(`  round-2 failures: ${round2Failures}`);

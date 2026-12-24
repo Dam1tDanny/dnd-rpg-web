@@ -22,7 +22,7 @@ import { buildMonsterAvatar } from "./monster3d.js";
 import { GRID_W, GRID_H, type Pos } from "../game/grid.js";
 
 /* ---------- hidden-grid <-> arena-world mapping ----------
- * Combat mechanics still run on the (now invisible) 8x8 position model
+ * Combat mechanics still run on the (now invisible) 12x12 position model
  * in game/grid.ts: cell centers are laid out around the arena origin
  * with a shear, so the RAID diagonal staging survives (hero lower
  * right, monster upper left — never hidden behind the hero) while
@@ -34,8 +34,9 @@ import { GRID_W, GRID_H, type Pos } from "../game/grid.js";
 export const GRID_CELL_WORLD = 0.62;
 const GRID_CELL_Z = 0.58;
 const GRID_SHEAR_X = 0.3;
-/** Move-ring radius (visual guide; taps quantize to exact cells). */
-export const MOVE_RADIUS_WORLD = 2.6;
+/** Move-ring radius (visual guide; taps quantize to exact cells).
+ *  Grew 2.6 -> 4.3 with the Dec 23 arena expansion (5-cell stride). */
+export const MOVE_RADIUS_WORLD = 4.3;
 /** Radius of the monster's melee reach ring (covers diagonal neighbors). */
 export const MELEE_RING_RADIUS = 1.12;
 
@@ -199,7 +200,10 @@ export function fitCombatCamera(
         : Math.abs(p.ndcX) <= SOFT_NDC_X && p.ndcY <= SOFT_NDC_TOP && p.ndcY >= SOFT_NDC_BOTTOM);
   let distance = 5.6;
   let projected = projectAll(distance);
-  while (!fits(projected) && distance < 30) {
+  // Cap raised 30 -> 45 for the Dec 23 arena expansion: on a tall
+  // portrait screen, combatants at opposite ends of the 12x12 board
+  // (plus the 4.3-unit move ring) need more pull-back to both fit.
+  while (!fits(projected) && distance < 45) {
     distance *= 1.045;
     projected = projectAll(distance);
   }
@@ -289,8 +293,8 @@ export function createCombatArena(
   monsterName: string,
   initial?: { hero: Pos; monster: Pos },
 ): CombatArenaHandle {
-  const heroStart = gridToWorld(initial?.hero ?? { x: 3, y: 6 });
-  const monsterStart = gridToWorld(initial?.monster ?? { x: 3, y: 0 });
+  const heroStart = gridToWorld(initial?.hero ?? { x: 5, y: 10 });
+  const monsterStart = gridToWorld(initial?.monster ?? { x: 5, y: 1 });
   const HERO_POS = new THREE.Vector3(heroStart.x, 0, heroStart.z);
   const MONSTER_POS = new THREE.Vector3(monsterStart.x, 0, monsterStart.z);
   let disposed = false;
@@ -319,7 +323,9 @@ export function createCombatArena(
   /* ---------- scene / camera / lights (Thornwood dusk) ---------- */
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1a1428);
-  scene.fog = new THREE.Fog(0x1a1428, 20, 55);
+  // Fog pushed back (was 20-55) so the expanded arena stays readable
+  // when the fitted camera pulls far out on portrait screens.
+  scene.fog = new THREE.Fog(0x1a1428, 26, 75);
 
   const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 120);
   // Placeholder pose; the fitted framing (fitCombatCamera) snaps the
@@ -389,14 +395,17 @@ export function createCombatArena(
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
-    // Worn dirt where the fight happens.
-    const dirt = new THREE.Mesh(new THREE.CircleGeometry(4.6, 28), mat(0x5a4632));
+    // Worn dirt where the fight happens. Grew modestly (4.6 -> 5.0)
+    // for the Dec 23 arena expansion — deliberately NOT as large as
+    // the new 12x12 board, whose far corners and edges spill out onto
+    // the grass, as Danny asked: room to move beyond the dirt circle.
+    const dirt = new THREE.Mesh(new THREE.CircleGeometry(5.0, 28), mat(0x5a4632));
     dirt.rotation.x = -Math.PI / 2;
     dirt.position.set(0, 0.012, -0.3);
     dirt.scale.set(1, 1.25, 1);
     dirt.receiveShadow = true;
     scene.add(dirt);
-    const dirtInner = new THREE.Mesh(new THREE.CircleGeometry(3.1, 24), mat(0x6b5638));
+    const dirtInner = new THREE.Mesh(new THREE.CircleGeometry(3.6, 24), mat(0x6b5638));
     dirtInner.rotation.x = -Math.PI / 2;
     dirtInner.position.set(0, 0.02, -0.3);
     dirtInner.scale.set(1, 1.25, 1);
@@ -416,7 +425,7 @@ export function createCombatArena(
     let placed = 0;
     while (placed < 240) {
       const a = rnd() * Math.PI * 2;
-      const r = 3.4 + rnd() * 13;
+      const r = 5.4 + rnd() * 11;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r - 0.3;
       if (z > 4.5 && Math.abs(x) < 4) continue; // keep camera foreground clear
@@ -436,7 +445,7 @@ export function createCombatArena(
     // Mushrooms with pale caps, like the clearing.
     for (let i = 0; i < 14; i++) {
       const a = rnd() * Math.PI * 2;
-      const r = 4.2 + rnd() * 8;
+      const r = 6.0 + rnd() * 7;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r - 0.5;
       if (z > 3.5) continue;
@@ -457,7 +466,7 @@ export function createCombatArena(
     // Rocks.
     for (let i = 0; i < 10; i++) {
       const a = rnd() * Math.PI * 2;
-      const r = 5 + rnd() * 9;
+      const r = 7.5 + rnd() * 7;
       const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.3 + rnd() * 0.55, 0), mat(0x5c5470));
       rock.position.set(Math.cos(a) * r, 0.16, Math.sin(a) * r - 1);
       rock.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
