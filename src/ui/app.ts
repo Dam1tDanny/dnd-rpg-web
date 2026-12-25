@@ -111,6 +111,15 @@ function hpWidth(hp: number, maxHp: number): string {
   return `${Math.max(0, Math.min(100, (hp / maxHp) * 100))}%`;
 }
 
+/** Portrait HP ring (PoGo layout v2, Dec 24): an SVG circle of r=32
+ * around the bottom-left portrait; its filled arc is the HP bar. */
+const HP_RING_C = 2 * Math.PI * 32;
+
+function hpRingColor(hp: number, maxHp: number): string {
+  const f = maxHp > 0 ? hp / maxHp : 0;
+  return f > 0.5 ? "#58d06a" : f > 0.25 ? "#f2b13d" : "#e05a4e";
+}
+
 export class App {
   private root: HTMLElement;
   private journal = new Journal();
@@ -492,35 +501,35 @@ export class App {
       Math.floor((engine.totalDistance + this.distanceAccumulator) / CHECKPOINT_EVERY) * CHECKPOINT_EVERY
     );
 
+    // PoGo LAYOUT pass v2 (Dec 24): Danny clarified he meant the
+    // Pokémon Go layout, not just its colors — the whole screen is
+    // the player area, and hero information lives in the menu/sheet.
+    // So the stage fills the screen edge to edge and carries only:
+    // the portrait (bottom-left, HP as a ring around it, tap = hero
+    // sheet), one small menu button (top-right), and — in 2D only —
+    // a small distance/next-checkpoint chip top-center (in 3D the
+    // scene's own HUD chip shows the same two numbers). Everything
+    // the old hero panel showed (name, species/class/level, XP,
+    // gold, potions, AC, distance) moved into the Menu overlay's
+    // Hero section and the character sheet; nothing was dropped.
+    const hpFrac = player.maxHp > 0 ? player.hp / player.maxHp : 0;
     this.root.innerHTML = `
-      ${in3d
-        ? `<div id="explore-slot"></div>`
-        : `<div class="scene-banner"><img id="scene-art" src="${scene.src}" alt="${esc(scene.alt)}" draggable="false" /></div>`}
-      <div class="card hero-bar">
-        <div class="sheet-btn-row">
-          <div class="hero-name-row">
-            ${heroImg ? `<span class="art-wrap"><img class="hero-thumb" src="${heroImg.src}" alt="${esc(heroImg.alt)}" draggable="false" />${classChipHtml(player.speciesName, player.className, "sm")}</span>` : ""}
-            <div class="hero-name">${esc(player.name)}</div>
-          </div>
-          <div class="hero-btns">
-            <button class="btn secondary btn-small" id="sheet-btn" aria-label="Open character sheet">🧙 Hero</button>
-            <button class="btn secondary btn-small" id="menu-btn" aria-label="Open menu: shop and inventory">🎒 Menu</button>
-          </div>
-        </div>
-        <div class="hero-sub">${esc(player.speciesName)} · ${esc(player.className)} · <strong>Level ${player.level}</strong></div>
-        <div class="bar-label"><span>❤️ HP</span><strong id="adv-hp-text">${player.hp}/${player.maxHp}</strong></div>
-        <div class="hpbar"><div id="adv-hp-fill" style="width:${hpWidth(player.hp, player.maxHp)}"></div></div>
-        <div class="bar-label"><span>✨ XP</span><strong id="adv-xp-text">${player.xp} / ${xpForLevel(player.level)}</strong></div>
-        <div class="hpbar progress"><div id="adv-xp-fill" style="width:${Math.min(100, (player.xp / xpForLevel(player.level)) * 100)}%"></div></div>
-        <div class="stat-chips">
-          <span>🪙 <strong id="adv-gold">${player.gold}</strong></span>
-          <span>🧪 <strong id="adv-potions">${player.potions}</strong></span>
-          <span>👟 <strong id="adv-dist">${engine.totalDistance}</strong>m</span>
-          <span>🛡️ AC <strong>${player.ac}</strong></span>
-        </div>
+      <div class="adv-stage">
+        ${in3d
+          ? `<div id="explore-slot"></div>`
+          : `<div class="scene-banner"><img id="scene-art" src="${scene.src}" alt="${esc(scene.alt)}" draggable="false" /></div>`}
+        ${in3d ? "" : `<div class="adv-chip" aria-label="Distance walked">👟 <strong id="adv-dist">${engine.totalDistance}</strong> m<span class="adv-chip-sep">·</span>🎯 next <strong id="adv-cp">${this.nextCheckpoint()}</strong> m</div>`}
+        <button class="adv-menu-btn" id="menu-btn" aria-label="Open menu: hero, inventory and shop">🎒</button>
+        <button class="portrait-btn" id="sheet-btn" aria-label="Open character sheet for ${esc(player.name)}">
+          <svg class="portrait-ring" viewBox="0 0 72 72" aria-hidden="true">
+            <circle class="ring-track" cx="36" cy="36" r="32"></circle>
+            <circle class="ring-fill" id="portrait-hp-ring" cx="36" cy="36" r="32" stroke="${hpRingColor(player.hp, player.maxHp)}" stroke-dasharray="${HP_RING_C.toFixed(1)}" stroke-dashoffset="${(HP_RING_C * (1 - hpFrac)).toFixed(1)}"></circle>
+          </svg>
+          ${heroImg ? `<img class="portrait-img" src="${heroImg.src}" alt="${esc(heroImg.alt)}" draggable="false" />` : `<span class="portrait-emoji" aria-hidden="true">🧙</span>`}
+          ${classChipHtml(player.speciesName, player.className, "sm")}
+          <span class="portrait-hp" id="portrait-hp">${player.hp}/${player.maxHp}</span>
+        </button>
       </div>
-
-      <div id="journal-slot"></div>
 
       <div class="action-footer">
         ${in3d
@@ -540,8 +549,13 @@ export class App {
       </div>
     `;
 
+    // PoGo UI pass (Dec 24): the adventure screen no longer renders the
+    // journal text box — Danny asked for it gone, keeping only the
+    // one-line prompt in the footer. The journal still records lines
+    // (detached) and combat re-attaches it as its ticker log; events
+    // and the trap present as modals, so nothing on this screen needs
+    // the box. Keep the combat styling off the detached element.
     this.journal.element.classList.remove("combat-log");
-    this.root.querySelector("#journal-slot")!.appendChild(this.journal.element);
     if (in3d && this.explore) {
       // Reattach the kept-alive scene (position/state persist in the
       // handle), reassert the ring if a monster is still pending, and
@@ -756,32 +770,39 @@ export class App {
 
   private updateAdventureBars(): void {
     if (!this.player || !this.engine) return;
-    const hpText = this.root.querySelector("#adv-hp-text");
-    const hpFill = this.root.querySelector<HTMLElement>("#adv-hp-fill");
-    const xpText = this.root.querySelector("#adv-xp-text");
-    const xpFill = this.root.querySelector<HTMLElement>("#adv-xp-fill");
-    const gold = this.root.querySelector("#adv-gold");
-    const potions = this.root.querySelector("#adv-potions");
+    // PoGo layout v2 (Dec 24): the always-on adventure surface is the
+    // portrait (HP ring + numeric HP) and, in 2D, the distance chip.
+    // Everything else lives in the menu/sheet and is mirrored below.
+    const hpText = this.root.querySelector("#portrait-hp");
+    const ring = this.root.querySelector<HTMLElement>("#portrait-hp-ring");
     const dist = this.root.querySelector("#adv-dist");
+    const cp = this.root.querySelector("#adv-cp");
     if (hpText) hpText.textContent = `${this.player.hp}/${this.player.maxHp}`;
-    if (hpFill) hpFill.style.width = hpWidth(this.player.hp, this.player.maxHp);
-    if (xpText) xpText.textContent = `${this.player.xp} / ${xpForLevel(this.player.level)}`;
-    if (xpFill) xpFill.style.width = `${Math.min(100, (this.player.xp / xpForLevel(this.player.level)) * 100)}%`;
-    if (gold) gold.textContent = `${this.player.gold}`;
-    if (potions) potions.textContent = `${this.player.potions}`;
+    if (ring) {
+      const frac = this.player.maxHp > 0 ? this.player.hp / this.player.maxHp : 0;
+      ring.style.strokeDashoffset = `${HP_RING_C * (1 - frac)}`;
+      ring.style.stroke = hpRingColor(this.player.hp, this.player.maxHp);
+    }
     // Distance chip includes 3D meters walked but not yet fed to the
     // engine, so it moves smoothly between chunks. (Accumulator is
     // always 0 for a pure-2D run: today's numbers.)
     const shownDistance = this.engine.totalDistance + this.distanceAccumulator;
     if (dist) dist.textContent = `${Math.floor(shownDistance)}`;
-    // Menu overlay (when open) mirrors the same state: inventory counts
-    // and HP, so buy/drink results show without closing it.
+    if (cp) cp.textContent = `${this.nextCheckpoint()}`;
+    // Menu overlay (when open) mirrors the same state: hero rows and
+    // inventory counts, so buy/drink results show without closing it.
     const menuGold = this.root.querySelector("#menu-gold");
     const menuPotions = this.root.querySelector("#menu-potions");
     const menuHp = this.root.querySelector("#menu-hp");
+    const menuXp = this.root.querySelector("#menu-xp");
+    const menuAc = this.root.querySelector("#menu-ac");
+    const menuDist = this.root.querySelector("#menu-dist");
     if (menuGold) menuGold.textContent = `${this.player.gold}`;
     if (menuPotions) menuPotions.textContent = `${this.player.potions}`;
     if (menuHp) menuHp.textContent = `${this.player.hp}/${this.player.maxHp}`;
+    if (menuXp) menuXp.textContent = `${this.player.xp} / ${xpForLevel(this.player.level)}`;
+    if (menuAc) menuAc.textContent = `${this.player.ac}`;
+    if (menuDist) menuDist.textContent = `${Math.floor(shownDistance)}`;
     // The drink button is only useful with a potion in hand and HP missing.
     const drinkBtn = this.root.querySelector<HTMLButtonElement>("#drink-potion-btn");
     if (drinkBtn) drinkBtn.disabled = this.player.potions <= 0 || this.player.hp >= this.player.maxHp;
@@ -1055,6 +1076,11 @@ export class App {
    * used to live: no mid-combat shopping (combat keeps its own potion
    * button). Inventory lists what the hero actually carries today —
    * gold, potions, weapon — as rows that can grow with future items.
+   * PoGo layout v2 (Dec 24): the menu also carries the Hero section —
+   * since the adventure screen went full-screen world, everything
+   * the old hero panel showed (name, species/class, level, XP, AC,
+   * distance) lives here now, with a button through to the full
+   * character sheet for stats/traits.
    */
   private openMenu(): void {
     if (!this.player || this.screen !== "adventure") return;
@@ -1066,6 +1092,14 @@ export class App {
     overlay.innerHTML = `
       <div class="sheet-card menu-card">
         <h2 class="sheet-title">🎒 Menu</h2>
+
+        <h3 class="menu-section">🧙 Hero</h3>
+        <div class="inv-row"><span>🗡️ ${esc(player.name)}</span><strong>${esc(player.speciesName)} · ${esc(player.className)}</strong></div>
+        <div class="inv-row"><span>⭐ Level</span><strong id="menu-level">${player.level}</strong></div>
+        <div class="inv-row"><span>✨ XP</span><strong id="menu-xp">${player.xp} / ${xpForLevel(player.level)}</strong></div>
+        <div class="inv-row"><span>🛡️ Armor Class</span><strong id="menu-ac">${player.ac}</strong></div>
+        <div class="inv-row"><span>👟 Distance walked</span><strong><span id="menu-dist">${Math.floor(this.engine?.totalDistance ?? 0)}</span> m</strong></div>
+        <button class="btn secondary" id="menu-sheet-btn" style="width:100%;margin-top:6px">🧙 Full hero sheet</button>
 
         <h3 class="menu-section">Inventory</h3>
         <div class="inv-row"><span>❤️ HP</span><strong id="menu-hp">${player.hp}/${player.maxHp}</strong></div>
@@ -1099,6 +1133,12 @@ export class App {
       this.updateAdventureBars();
     };
 
+    // Through to the full sheet (stats, traits, abilities): close the
+    // menu first — openSheet refuses to stack over another overlay.
+    overlay.querySelector("#menu-sheet-btn")!.addEventListener("click", () => {
+      overlay.remove();
+      this.openSheet();
+    });
     overlay.querySelector("#buy-potion-btn")!.addEventListener("click", () => {
       showResult(player.buyPotion());
     });

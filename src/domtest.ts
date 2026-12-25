@@ -72,7 +72,15 @@ check("preview shows class ability", previewText.includes("Second Wind"));
 // reachable at any viewport height (landscape regression, Dec 12).
 check("begin button in sticky footer", !!root.querySelector(".action-footer #begin-btn"));
 check("begin button exists", click("#begin-btn"));
-check("sheet button on adventure", !!root.querySelector("#sheet-btn"));
+// PoGo layout v2 (Dec 24): the hero panel is OFF the adventure
+// screen — the whole screen is the player area. The bottom-left
+// portrait (HP ring + numeric HP) is the sheet opener, and the
+// 🎒 button in the top corner is the only other chrome.
+check("no hero panel on adventure", !root.querySelector(".hero-bar"));
+check("portrait present with HP ring + numbers",
+  !!root.querySelector(".portrait-btn #portrait-hp-ring") &&
+  /^\d+\/\d+$/.test(root.querySelector("#portrait-hp")?.textContent ?? ""));
+check("sheet button on adventure (the portrait)", !!root.querySelector("#sheet-btn.portrait-btn"));
 check("sheet opens", click("#sheet-btn") && !!root.querySelector("#sheet-overlay"));
 check("sheet shows HERO PROFILE at Level 1", text().includes("HERO PROFILE") && text().includes("Level 1"));
 check("sheet back button closes it", click("#sheet-back-btn") && !root.querySelector("#sheet-overlay"));
@@ -82,14 +90,21 @@ check("walk button appears", !!root.querySelector("#walk-btn"));
 check("walk button in sticky footer", !!root.querySelector(".action-footer #walk-btn"));
 const sceneImg = root.querySelector<HTMLImageElement>(".scene-banner img");
 check("scene backdrop art inlined", !!sceneImg && sceneImg.src.startsWith("data:image/webp"));
-const heroThumb = root.querySelector<HTMLImageElement>(".hero-thumb");
-check("hero thumb art inlined", !!heroThumb && heroThumb.src.startsWith("data:image/webp"));
+const heroThumb = root.querySelector<HTMLImageElement>(".portrait-img");
+check("portrait art inlined", !!heroThumb && heroThumb.src.startsWith("data:image/webp"));
 check("shop card gone from adventure", !root.querySelector("#buy-potion-btn"));
 check("next-event bar gone from adventure", !text().includes("Next event") && !root.querySelector("#adv-prog-fill"));
 check("menu button on adventure", !!root.querySelector("#menu-btn"));
 check("menu opens", click("#menu-btn") && !!root.querySelector("#menu-overlay"));
 check("menu shows inventory + shop", text().includes("Inventory") && text().includes("Shop") &&
   !!root.querySelector("#menu-gold") && !!root.querySelector("#menu-potions"));
+// PoGo layout v2: hero info moved into the menu — everything the old
+// hero panel showed must be reachable here (name/species/class are
+// text rows; level, XP, AC and distance carry their own ids).
+check("menu shows hero info (level, XP, AC, distance)",
+  !!root.querySelector("#menu-level") && !!root.querySelector("#menu-xp") &&
+  !!root.querySelector("#menu-ac") && !!root.querySelector("#menu-dist"));
+check("menu links to the full hero sheet", !!root.querySelector("#menu-sheet-btn"));
 check("menu inventory reflects state (0g, 0 potions)",
   root.querySelector("#menu-gold")?.textContent === "0" &&
   root.querySelector("#menu-potions")?.textContent === "0");
@@ -98,13 +113,24 @@ check("shop buttons live in menu", !!root.querySelector("#menu-overlay #buy-poti
   !!root.querySelector("#menu-overlay #drink-potion-btn"));
 check("menu back closes it", click("#menu-back-btn") && !root.querySelector("#menu-overlay"));
 check("adventure intact after menu", !!root.querySelector("#walk-btn"));
-check("XP bar present", !!root.querySelector("#adv-xp-fill"));
-check("journal log present", !!root.querySelector(".journal"));
+check("menu sheet button routes to the full sheet",
+  click("#menu-btn") && click("#menu-sheet-btn") && !!root.querySelector("#sheet-overlay") &&
+  click("#sheet-back-btn") && !root.querySelector("#sheet-overlay"));
+check("2D distance chip present (distance + next checkpoint)",
+  !!root.querySelector(".adv-chip #adv-dist") && !!root.querySelector(".adv-chip #adv-cp"));
+// PoGo UI pass (Dec 24): the narrative text box (journal) is OFF the
+// adventure screen entirely — the only text prompt left is the
+// one-line hint in the footer. The journal still exists for combat's
+// ticker log; it just never renders here.
+check("text box gone from adventure", !root.querySelector("#journal-slot") && !root.querySelector(".journal"));
+check("adventure opens without the old narrative line", !text().includes("Your adventure begins"));
+check("bottom one-line prompt kept", text().includes("something finds you"));
 // jsdom has no WebGL: exploreSupported() is false, so this whole flow is
-// the 2D fallback — no scene element, no view toggle, one journal note.
+// the 2D fallback — no scene element, no view toggle. (The "3D view
+// unavailable" note used to surface in the journal; with the text box
+// gone it is recorded in the detached journal only, by design.)
 check("2D fallback: no .explore3d element", !root.querySelector(".explore3d"));
 check("2D fallback: no 3D toggle", !root.querySelector("#explore-toggle-btn"));
-check("2D fallback: unavailable note journaled", text().includes("3D view unavailable"));
 
 /** Tap Walk until a combat starts (attack button appears). */
 async function walkToCombat(): Promise<boolean> {
@@ -227,24 +253,44 @@ async function fleeToEnd(): Promise<void> {
   }
 }
 
-const goldNow = () => parseInt(root.querySelector("#adv-gold")?.textContent ?? "0", 10);
+// PoGo layout v2: gold/potions live in the menu now, not on a hero
+// panel — read them there (open, read, close) like a player would.
+const goldNow = () => {
+  const wasOpen = !!root.querySelector("#menu-overlay");
+  if (!wasOpen && !click("#menu-btn")) return 0;
+  const v = parseInt(root.querySelector("#menu-gold")?.textContent ?? "0", 10);
+  if (!wasOpen) click("#menu-back-btn");
+  return v;
+};
+const potionsNow = () => {
+  const wasOpen = !!root.querySelector("#menu-overlay");
+  if (!wasOpen && !click("#menu-btn")) return -1;
+  const v = parseInt(root.querySelector("#menu-potions")?.textContent ?? "-1", 10);
+  if (!wasOpen) click("#menu-back-btn");
+  return v;
+};
 
 // ---- earn enough for a potion (10g) ----
 let wonFights = 0;
+let breathSeen = false;
 while (goldNow() < 10 && wonFights < 6) {
   check("reached combat", await walkToCombat());
   await fightToEnd({ useBreath: wonFights === 0 });
+  // Capture the breath line while the combat ticker is still on
+  // screen — since the Dec 24 PoGo pass the journal no longer
+  // carries onto the adventure screen, so it can't be read there.
+  if (wonFights === 0) breathSeen = text().includes("Breath Weapon");
   if (root.querySelector("#retry-btn")) break; // hero died; stop the script
   wonFights++;
   click("#continue-btn"); // back to adventure
 }
 check(`won ${wonFights} fight(s), can afford a potion`, goldNow() >= 10);
-check("breath weapon was used in the first fight", text().includes("Breath Weapon"));
+check("breath weapon was used in the first fight", breathSeen);
 
 // ---- buy a potion ----
 const goldBefore = goldNow();
 check("menu opens for buying", click("#menu-btn") && !!root.querySelector("#menu-overlay"));
-check("menu inventory gold matches hero bar",
+check("menu inventory gold matches tracked gold",
   root.querySelector("#menu-gold")?.textContent === `${goldBefore}`);
 check("buy button clickable in menu", click("#buy-potion-btn"));
 check("menu inventory updates after buy (potions 1, gold -10)",
@@ -252,7 +298,7 @@ check("menu inventory updates after buy (potions 1, gold -10)",
   root.querySelector("#menu-gold")?.textContent === `${goldBefore - 10}`);
 check("menu feedback echoes the purchase", text().includes("Bought a Healing Potion"));
 check("menu back closes after buying", click("#menu-back-btn") && !root.querySelector("#menu-overlay"));
-check("potion count is 1", (root.querySelector("#adv-potions")?.textContent ?? "") === "1");
+check("potion count is 1", potionsNow() === 1);
 check(`gold dropped by 10 (${goldBefore} -> ${goldNow()})`, goldNow() === goldBefore - 10);
 
 // ---- drink the potion mid-combat ----
@@ -356,7 +402,7 @@ while (goldNow() >= 10 && bought < 3) { buyViaMenu(); bought++; }
 // Best-effort top-up: if there's a potion and HP missing, drink. This is a
 // soft check — the game doesn't guarantee the hero can afford a potion.
 (() => {
-  const hpText = () => root.querySelector("#adv-hp-text")?.textContent ?? "";
+  const hpText = () => root.querySelector("#portrait-hp")?.textContent ?? "";
   const m = hpText().match(/(\d+)\/(\d+)/);
   if (drinkViaMenu()) {
     const m2 = hpText().match(/(\d+)\/(\d+)/);
@@ -378,7 +424,10 @@ for (let i = 0; i < 8 && !leveled; i++) {
   if (goldNow() >= 10) buyViaMenu();
 }
 check("hero leveled up to 2", leveled);
-check("adventure screen shows Level 2", text().includes("Level 2"));
+// PoGo layout v2: level lives in the menu's Hero section now.
+check("menu shows Level 2 after level up",
+  click("#menu-btn") && root.querySelector("#menu-level")?.textContent === "2" &&
+  click("#menu-back-btn"));
 check("sheet opens after level up", click("#sheet-btn") && !!root.querySelector("#sheet-overlay"));
 check("sheet shows Level 2", text().includes("Level 2"));
 check("sheet closes again", click("#sheet-back-btn") && !root.querySelector("#sheet-overlay"));
@@ -475,6 +524,16 @@ if (abilityBtn) {
   check("3D: begin button exists", click2("#begin-btn"));
   check("3D: adventure shows .explore3d", !!root2.querySelector(".explore3d"));
   check("3D: scene element is the handle's node", root2.querySelector(".explore3d") === fake.element);
+  // PoGo layout v2: same minimal chrome in 3D — no hero panel, the
+  // portrait + HP ring floats over the scene.
+  check("3D: no hero panel on adventure", !root2.querySelector(".hero-bar"));
+  check("3D: portrait present with HP ring + numbers",
+    !!root2.querySelector(".portrait-btn #portrait-hp-ring") &&
+    /^\d+\/\d+$/.test(root2.querySelector("#portrait-hp")?.textContent ?? ""));
+  // PoGo UI pass (Dec 24): no narrative text box on the 3D walk
+  // screen either; the footer's one-line prompt is the only prompt.
+  check("3D: text box gone from adventure", !root2.querySelector("#journal-slot") && !root2.querySelector(".journal"));
+  check("3D: bottom one-line prompt kept", (root2.querySelector("#explore-hint")?.textContent ?? "").includes("something finds you"));
   check("3D: no Walk button", !root2.querySelector("#walk-btn"));
   check("3D: 2D toggle in footer", (root2.querySelector("#explore-toggle-btn")?.textContent ?? "").includes("2D view"));
   const faceBtn = () => root2.querySelector("#face-btn") as HTMLButtonElement | null;
@@ -487,9 +546,11 @@ if (abilityBtn) {
   check("3D: minstrel toast", fake.toasts.some((t) => t.html.includes("Wandering Minstrel")));
 
   // 20 world meters = 100 game meters at x5 scale: one engine.walk chunk.
+  // PoGo layout v2: in 3D the distance readout is the scene HUD, fed
+  // through setHudDistance — the stub records it in fake.hud.
   fake.cb!.onDistance(20);
-  const distAfterChunk = parseInt(root2.querySelector("#adv-dist")?.textContent ?? "0", 10);
-  check(`3D: distance chip advanced (${distAfterChunk}m)`, distAfterChunk >= 100);
+  const distAfterChunk = fake.hud.length > 0 ? Math.floor(fake.hud[fake.hud.length - 1]!.meters) : 0;
+  check(`3D: distance readout advanced (${distAfterChunk}m)`, distAfterChunk >= 100);
   check("3D: HUD distance synced", fake.hud.length > 0 && fake.hud[fake.hud.length - 1]!.meters >= 100);
   check("3D: checkpoint toast at 100m", fake.toasts.some((t) => t.html.includes("Checkpoint — 100 m")));
   check("3D: Walked line filtered from journal", !text2().includes("👟 Walked"));
@@ -724,7 +785,11 @@ if (abilityBtn) {
     !!q3("#trap-choice-shove") &&
     !!q3("#trap-choice-leave") &&
     !q3("#trap-continue-btn"));
-  check("trap via walk: start lines journaled", text3().includes("massive stone plate blocks the corridor"));
+  // The trap's opening journal lines used to be readable in the
+  // adventure text box; since Dec 24 that box is gone, so the card's
+  // own opening description is the player-facing surface to assert.
+  check("trap via walk: opening description on the card",
+    text3().includes("A heavy stone plate stands vertically in the passage"));
   check("trap via walk: leave the plate", click3("#trap-choice-leave"));
   check("trap via walk: Continue after leaving", click3("#trap-continue-btn"));
   check("trap via walk: card dismissed, adventure continues",

@@ -589,12 +589,14 @@ async function uiCombo(species: string, cls: string, comboIdx: number): Promise<
       const previewText = q("#preview-card")?.textContent ?? "";
       if (!previewText.includes(`${expected.hp}/${expected.maxHp}`)) throw new Error("preview HP mismatch");
       if (!click("#begin-btn")) throw new Error("begin button missing");
-      // --- adventure: hero bar portrait + chip ---
-      const thumb = q<HTMLImageElement>(".hero-thumb");
-      if (!thumb || thumb.src !== SPECIES_ART[species].src) throw new Error("adventure hero thumb is not the species art");
-      const barChip = q<HTMLImageElement>(".hero-bar .class-chip");
+      // --- adventure: portrait (bottom-left) + chip + HP (PoGo layout v2) ---
+      const thumb = q<HTMLImageElement>(".portrait-img");
+      if (!thumb || thumb.src !== SPECIES_ART[species].src) throw new Error("adventure portrait is not the species art");
+      const barChip = q<HTMLImageElement>(".portrait-btn .class-chip");
       if (!barChip || barChip.src !== CLASS_ART[cls].src) throw new Error("adventure class chip missing/wrong");
-      if (!(q("#adv-hp-text")?.textContent ?? "").match(/^\d+\/\d+$/)) throw new Error("adventure HP text malformed");
+      if (!(q("#portrait-hp")?.textContent ?? "").match(/^\d+\/\d+$/)) throw new Error("adventure HP text malformed");
+      if (!q("#portrait-hp-ring")) throw new Error("adventure portrait HP ring missing");
+      if (q(".hero-bar")) throw new Error("hero panel still on the adventure screen");
 
       // --- walk into combat A ---
       const walkToCombat = async (): Promise<boolean> => {

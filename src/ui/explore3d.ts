@@ -161,10 +161,13 @@ export function createExplore(cb: ExploreCallbacks, look?: HeroLook): ExploreHan
   div("explore-joy-label", joyEl, "Move");
   const knobEl = div("explore-joy-knob", joyEl);
   const hintEl = div("explore-hint", root);
-  hintEl.innerHTML = "Left thumb to walk<br>Drag to look around";
+  hintEl.innerHTML = "Thumb on the stick to walk<br>Drag to look around";
 
   /* ---------- scene / camera / lights ---------- */
   const scene = new THREE.Scene();
+  // Original dark D&D scene (restored Dec 24, v3): Danny kept the
+  // PoGo LAYOUT but preferred the game's own dark colors — the bright
+  // daytime sky from the v1 color pass is reverted here.
   scene.background = new THREE.Color(0x1a1428);
   scene.fog = new THREE.Fog(0x1a1428, 34, 96);
 
@@ -1119,12 +1122,16 @@ export function createExplore(cb: ExploreCallbacks, look?: HeroLook): ExploreHan
     const dx = e.clientX - c.x;
     const dy = e.clientY - c.y;
     // Joystick zone is the knob's circle (plus a thumb margin); if the
-    // joystick has no layout yet, fall back to the bottom-left corner.
+    // joystick has no layout yet, fall back to the bottom-center zone
+    // where the centered stick sits (PoGo pass, Dec 24 — the stick
+    // moved from bottom-left to center).
+    const rect = root.getBoundingClientRect();
+    const localX = e.clientX - rect.left;
     const inJoy =
       c.r > 0
         ? Math.sqrt(dx * dx + dy * dy) < c.r + 26
-        : e.clientX - root.getBoundingClientRect().left < 170 &&
-          root.getBoundingClientRect().bottom - e.clientY < 190;
+        : Math.abs(localX - rect.width / 2) < 120 &&
+          rect.bottom - e.clientY < 230;
     if (joy.id === null && inJoy) {
       joy.id = e.pointerId;
       joyMove(e);
