@@ -32,7 +32,24 @@ const click = (sel: string): boolean => {
 
 setSeed(7);
 new App(root).start();
-check("begin adventure", click("#begin-btn"));
+// Boot flow (Dec 25): loading -> title -> New Game -> stepped
+// creation (species, class, review). Drive it like a player: the
+// loading screen skips on tap.
+async function bootToTitle(): Promise<boolean> {
+  for (let i = 0; i < 200; i++) {
+    if (q("#new-game-btn")) return true;
+    q("#loading-screen")?.click();
+    await sleep(10);
+  }
+  return !!q("#new-game-btn");
+}
+function steppedBegin(): boolean {
+  return click("#create-next-btn") && click("#create-next-btn") && click("#begin-btn");
+}
+check("loading screen renders first", !!q("#loading-screen"));
+check("title screen follows loading", await bootToTitle());
+check("new game opens stepped creation", click("#new-game-btn") && !!q("#create-step-1"));
+check("begin adventure", steppedBegin());
 check("walk button appears", !!q("#walk-btn"));
 
 const KIND_BY_DESC: [string, string][] = [
@@ -102,7 +119,7 @@ while ((seen.size < 3 || !trapSeen) && steps < 1500) {
   if (q("#retry-btn")) {
     // Hero died (possibly to the event just dismissed): start over.
     click("#retry-btn");
-    click("#begin-btn");
+    steppedBegin();
     continue;
   }
   if (q("#continue-btn")) {

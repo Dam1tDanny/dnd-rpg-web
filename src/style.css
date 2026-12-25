@@ -19,6 +19,15 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* The hidden attribute must always win: several components (.btn,
+   .pick-card, the stepped-creation sections) set display in their
+   own rules, which would otherwise override the UA's [hidden]
+   handling and leave "hidden" controls on screen (Dec 25: the
+   creation footer's Begin showed on every step). */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -150,6 +159,222 @@ h3 {
   }
   #app.creation-mode .field-label {
     margin: 2px 0 4px;
+  }
+}
+
+/* ---------- boot flow: loading + title (Dec 25) ---------- */
+/* Launch used to land directly on the crowded creation page. Now a
+   short loading screen hands off to a title screen with exactly two
+   choices, and creation is a stepped flow (below). Title mode gets
+   the same viewport-fit treatment as the other screens. */
+#app.title-mode {
+  height: 100dvh;
+  gap: 8px;
+}
+
+.loading-screen {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+  cursor: pointer;
+}
+.loading-moon {
+  font-size: 3rem;
+  animation: loading-bob 1.6s ease-in-out infinite;
+}
+@keyframes loading-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+.loading-bar {
+  width: min(260px, 70%);
+  height: 10px;
+  border-radius: 6px;
+  background: #0d0a14;
+  border: 1px solid var(--card-border);
+  overflow: hidden;
+}
+.loading-fill {
+  height: 100%;
+  width: 0;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--gold-dim), var(--gold));
+  animation: loading-fill 0.95s ease-out forwards;
+}
+@keyframes loading-fill {
+  from { width: 4%; }
+  to { width: 100%; }
+}
+.loading-hint {
+  margin: 0;
+}
+
+.title-screen {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.title-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+.title-actions .btn {
+  min-height: 60px;
+  font-size: 1.2rem;
+}
+.title-save-note {
+  text-align: center;
+  margin: 2px 0 0;
+}
+
+/* ---------- stepped creation (Dec 25) ---------- */
+/* One step on screen at a time; each step is a flex column whose
+   picker scrolls internally, and the Back/Next/Begin footer is the
+   sticky .action-footer, so the primary action is reachable at any
+   height in portrait and landscape alike. */
+.create-head {
+  flex: none;
+  text-align: center;
+}
+.create-title {
+  font-size: 1.3rem;
+}
+.step-dots {
+  color: var(--muted);
+  font-size: 0.85rem;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  margin: 4px 0 0;
+}
+.create-step {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.create-step[hidden] {
+  display: none;
+}
+.create-step .card {
+  flex: none;
+}
+.create-step .picker-wrap {
+  flex: 1 1 0;
+  min-height: 72px;
+  display: flex;
+  flex-direction: column;
+}
+.create-step .picker-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+}
+/* Tiles keep their full square portrait with the name and the short
+   trait/focus line UNDER the art — never overlaid on it. */
+.create-step .pick-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+/* Review step: the preview gets the room the old page never gave
+   it — a larger portrait, and the card scrolls internally if a
+   short landscape screen can't fit it whole. */
+#create-step-3 {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.review-card .preview-art {
+  width: 128px;
+  height: 128px;
+}
+.preview-name {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.15rem;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+.preview-name .preview-sub {
+  color: var(--gold);
+  font-size: 0.95rem;
+}
+.create-footer .btn-row .btn {
+  flex: 1;
+}
+
+/* Short screens (landscape phones): compact the boot + creation
+   chrome so the pickers keep their room. */
+@media (max-height: 560px) {
+  .loading-moon {
+    font-size: 2rem;
+  }
+  .create-title {
+    font-size: 1.05rem;
+  }
+  .step-dots {
+    font-size: 0.75rem;
+    margin-top: 2px;
+  }
+  .review-card .preview-art {
+    width: 72px;
+    height: 72px;
+  }
+  .title-actions .btn {
+    min-height: 50px;
+    font-size: 1.05rem;
+  }
+  /* Title banner: the legacy creation compaction shrinks
+     .hero-banner art to a sliver, but the title screen's overlay
+     text is taller than the sliver and spilled above the viewport
+     (Dec 25 screenshot pass: the H1 sat at top:-8px). The banner
+     now belongs to the title screen only — give it room for its
+     own title block. */
+  .title-screen .hero-banner img {
+    height: 128px;
+  }
+  .title-screen {
+    gap: 10px;
+  }
+  /* Creation: compact the fixed chrome so the first picker row
+     shows WITH its name + trait line on a ~360px-tall landscape
+     phone (before this, step 1's name card pushed every label
+     below the scroll fold). Tile art becomes a face-biased band
+     instead of a full square. */
+  #app.creation-mode {
+    padding-top: 8px;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+  #create-step-1 .card {
+    padding: 6px 10px;
+  }
+  #create-step-1 .field-label,
+  .picker-wrap .field-label {
+    margin: 0 0 4px;
+  }
+  .pick-card {
+    padding: 6px;
+  }
+  .pick-art {
+    height: 58px;
+    aspect-ratio: auto;
+    object-position: 50% 18%;
+    margin-bottom: 4px;
+  }
+  .pick-name {
+    font-size: 0.85rem;
+  }
+  .pick-sub {
+    font-size: 0.68rem;
+  }
+  .create-footer .btn {
+    min-height: 48px;
   }
 }
 
@@ -681,6 +906,7 @@ body {
 body {
   overflow: hidden;
 }
+#app.title-mode,
 #app.creation-mode,
 #app.adventure-mode,
 #app.combat-mode {

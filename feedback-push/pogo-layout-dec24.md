@@ -244,3 +244,12 @@ Verified the bundle contains no `9fd8ef` (the v1 sky) anywhere.
   reworded for the dark scene: does the HP ring (and its gold
   hairline track) read cleanly over the dark clearing at a glance,
   and does the HP pill crowd the class chip on a narrow screen?
+
+## v3 push — Dec 24, 2026 evening (PST)
+
+Danny phone-tested local-test-layout-dark-dec24.html and said "Push the build."
+
+- Build: 2,095,609 bytes, sha256 `0f0c5c1f5d19b02d9c7ae1a8b69efc47cd99b127dca4fcee12768ba4cc2441bc`. Verified before pushing: `dnd-rpg-web-alpha.html` byte-identical to the phone-tested `feedback-push/local-test-layout-dark-dec24.html` (size + sha256 match).
+- Local commit: `12687a7` — "PoGo-style layout: full-screen explore, portrait + HP ring bottom-left, hero info in menu, centered joystick — original dark colors kept (Danny phone test Dec 24)".
+- GitHub: pushed via gh_push.py, remote commit `117b903ee3d2`. Verified: raw file fetched back from github.com/Dam1tDanny/dnd-rpg-web main — 2,095,609 bytes, sha256 identical to the tested build. ✅ LIVE
+- itch.io: `itch-upload.zip` rebuilt — contains `index.html` at 2,095,609 bytes, sha256 identical to the tested build. The upload itself requires the live-browser step (itch edit id 5175075, saved vault login) and was handed to the parent agent to complete; as of this note the itch page still serves the Dec 23 arena build.

@@ -12,9 +12,15 @@ import { App } from "./ui/app.js";
 import type { EventKind, ExploreCallbacks, ExploreHandle } from "./ui/explore3d.js";
 import type { CombatArenaCallbacks, CombatArenaHandle } from "./ui/combat3d.js";
 
-const dom = new JSDOM(`<!doctype html><html><body><div id="app"></div></body></html>`);
+// url set so jsdom gives the App a working localStorage (the
+// Continue save lives there; opaque origins throw on access).
+const dom = new JSDOM(`<!doctype html><html><body><div id="app"></div></body></html>`, { url: "http://localhost/" });
 (globalThis as Record<string, unknown>)["window"] = dom.window;
 (globalThis as Record<string, unknown>)["document"] = dom.window.document;
+// Browsers expose localStorage as a bare global; the App uses it
+// that way (Continue save + explore-mode pref). Mirror it here or
+// every storage call silently no-ops under Node.
+(globalThis as Record<string, unknown>)["localStorage"] = dom.window.localStorage;
 
 let failed = false;
 function check(label: string, cond: boolean): void {
@@ -32,6 +38,40 @@ function click(sel: string): boolean {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const text = () => document.getElementById("app")?.textContent ?? "";
 
+// Boot flow (Dec 25): launch goes loading -> title -> stepped
+// creation (species -> class -> review). These helpers drive any
+// App root through it the way a player taps it — the loading
+// screen skips on tap, so the poll below resolves immediately.
+async function bootToTitle(r: HTMLElement): Promise<boolean> {
+  for (let i = 0; i < 200; i++) {
+    if (r.querySelector("#new-game-btn")) return true;
+    r.querySelector<HTMLElement>("#loading-screen")?.click();
+    await sleep(25);
+  }
+  return !!r.querySelector("#new-game-btn");
+}
+
+/** From creation step 1 (fresh or a death-retry return): Next, Next, Begin. */
+function steppedBegin(r: HTMLElement): boolean {
+  const c = (sel: string): boolean => {
+    const el = r.querySelector(sel) as HTMLElement | null;
+    if (!el) return false;
+    el.click();
+    return true;
+  };
+  return c("#create-next-btn") && c("#create-next-btn") && c("#begin-btn");
+}
+
+/** The Continue snapshot in localStorage, or null. */
+function readSaveFile(): { name?: string; species?: string; className?: string; hp?: number; maxHp?: number; totalDistance?: number } | null {
+  try {
+    const raw = dom.window.localStorage.getItem("dnd-rpg-save-v1");
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
 const seed = (typeof process !== "undefined" && (process as unknown as { env?: Record<string, string> }).env?.["DOMTEST_SEED"])
   ? parseInt((process as unknown as { env: Record<string, string> }).env["DOMTEST_SEED"], 10)
   : 2032; // seed 2032: the scripted hero survives the whole flow
@@ -39,32 +79,69 @@ setSeed(seed);
 const root = document.getElementById("app")!;
 new App(root).start();
 
-// ---- creation screen ----
-check("creation screen renders", text().includes("Location RPG"));
-const speciesCards = root.querySelectorAll("[data-species]");
-const classCards = root.querySelectorAll("[data-class]");
-check("9 species cards", speciesCards.length === 9);
-check("12 class cards", classCards.length === 12);
-(speciesCards[4] as HTMLElement).click(); // Dragonborn
-(classCards[0] as HTMLElement).click(); // Fighter
-// Art pass: banner, class portraits, and preview portrait must render
-// from inlined data URIs (no external files in the single-file build).
+// ---- boot flow: loading -> title (Dec 25) ----
+check("loading screen renders first", !!root.querySelector("#loading-screen") && text().includes("Location RPG"));
+check("title screen follows loading", await bootToTitle(root));
+// Art pass: the banner moved to the title screen with the boot flow;
+// it must still render from an inlined data URI (no external files
+// in the single-file build), title overlaid on its scrim.
 const heroImg = root.querySelector<HTMLImageElement>(".hero-banner img");
 check("hero banner art inlined", !!heroImg && heroImg.src.startsWith("data:image/webp"));
+check("title overlays hero banner", !!root.querySelector(".hero-banner .hero-banner-text .title"));
+check("title offers New Game + Continue", !!root.querySelector("#new-game-btn") && !!root.querySelector("#continue-btn"));
+check("continue disabled with no save yet",
+  (root.querySelector("#continue-btn") as HTMLButtonElement).disabled && text().includes("No saved hero yet"));
+check("new game opens stepped creation", click("#new-game-btn") && !!root.querySelector("#create-step-1"));
+
+// ---- stepped creation: species -> class -> review (Dec 25) ----
+// Danny's Christmas-morning ask: the old one-page creation crammed
+// banner + name + both pickers + preview together until labels
+// clipped over the portraits. Each pick now gets its own step.
+check("step 1 is the species step",
+  !(root.querySelector("#create-step-1") as HTMLElement).hidden &&
+  (root.querySelector("#create-step-2") as HTMLElement).hidden &&
+  (root.querySelector("#create-step-3") as HTMLElement).hidden);
+// Footer discipline: Begin exists only on Review, Next everywhere
+// before it. (The Dec 25 screenshot pass caught these flags being
+// overridden by .btn's display rule in CSS — style.css now forces
+// [hidden] to win; this pins the flags themselves.)
+check("step 1 footer: Begin hidden until Review",
+  (root.querySelector("#begin-btn") as HTMLButtonElement).hidden &&
+  !(root.querySelector("#create-next-btn") as HTMLButtonElement).hidden);
+const speciesCards = root.querySelectorAll("[data-species]");
+check("9 species cards", speciesCards.length === 9);
+(speciesCards[4] as HTMLElement).click(); // Dragonborn
+check("next goes to the class step", click("#create-next-btn") &&
+  !(root.querySelector("#create-step-2") as HTMLElement).hidden &&
+  (root.querySelector("#create-step-1") as HTMLElement).hidden);
+const classCards = root.querySelectorAll("[data-class]");
+check("12 class cards", classCards.length === 12);
+(classCards[0] as HTMLElement).click(); // Fighter
 const pickArt = root.querySelectorAll<HTMLImageElement>(".pick-art");
 // 12 class portraits + 9 species portraits (species-first look Dec 18;
 // the full species set landed later that day) in the picker grids.
 check("21 picker portraits inlined", pickArt.length === 21 &&
   [...pickArt].every((i) => i.src.startsWith("data:image/webp")));
+// Dec 12 playtest polish: picker cards are compact tiles (no
+// description text); species trait + class ability live in the
+// preview card — now the Review step.
+check("picker cards carry no description text", !root.querySelector(".pick-card .pick-desc"));
+// Stepping back and forth preserves the picks.
+check("back returns to species step with the pick kept",
+  click("#create-back-btn") &&
+  (root.querySelector('[data-species="Dragonborn"]') as HTMLElement).classList.contains("selected"));
+check("forward again keeps the class pick",
+  click("#create-next-btn") &&
+  (root.querySelector('[data-class="Fighter"]') as HTMLElement).classList.contains("selected"));
+check("next goes to the review step", click("#create-next-btn") &&
+  !(root.querySelector("#create-step-3") as HTMLElement).hidden);
+check("review footer: Begin shown, Next hidden",
+  !(root.querySelector("#begin-btn") as HTMLButtonElement).hidden &&
+  (root.querySelector("#create-next-btn") as HTMLButtonElement).hidden);
 const previewChip = root.querySelector<HTMLImageElement>("#preview-card .class-chip");
 check("preview carries class badge chip", !!previewChip && previewChip.src.startsWith("data:image/webp"));
 const previewArt = root.querySelector<HTMLImageElement>(".preview-art");
 check("preview portrait inlined", !!previewArt && previewArt.src.startsWith("data:image/webp"));
-// Dec 12 playtest polish: title overlays the banner; picker cards are
-// compact tiles (no description text); species trait + class ability
-// moved into the preview card.
-check("title overlays hero banner", !!root.querySelector(".hero-banner .hero-banner-text .title"));
-check("picker cards carry no description text", !root.querySelector(".pick-card .pick-desc"));
 const previewText = root.querySelector("#preview-card")?.textContent ?? "";
 check("preview shows species trait", previewText.includes("Breath Weapon"));
 check("preview shows class ability", previewText.includes("Second Wind"));
@@ -72,6 +149,11 @@ check("preview shows class ability", previewText.includes("Second Wind"));
 // reachable at any viewport height (landscape regression, Dec 12).
 check("begin button in sticky footer", !!root.querySelector(".action-footer #begin-btn"));
 check("begin button exists", click("#begin-btn"));
+// Begin writes the Continue save (Dec 25): hero identity + distance 0.
+const saveAfterBegin = readSaveFile();
+check("save written on Begin (hero + distance)",
+  !!saveAfterBegin && saveAfterBegin.species === "Dragonborn" &&
+  saveAfterBegin.className === "Fighter" && saveAfterBegin.totalDistance === 0);
 // PoGo layout v2 (Dec 24): the hero panel is OFF the adventure
 // screen — the whole screen is the player area. The bottom-left
 // portrait (HP ring + numeric HP) is the sheet opener, and the
@@ -520,8 +602,9 @@ if (abilityBtn) {
   };
 
   new App(root2, { exploreFactory, exploreSupportedFn: () => true, arenaFactory }).start();
-  check("3D: creation renders", text2().includes("Location RPG"));
-  check("3D: begin button exists", click2("#begin-btn"));
+  check("3D: title screen follows loading", await bootToTitle(root2) && text2().includes("Location RPG"));
+  check("3D: new game opens creation", click2("#new-game-btn") && !!root2.querySelector("#create-step-1"));
+  check("3D: stepped begin starts the run", steppedBegin(root2));
   check("3D: adventure shows .explore3d", !!root2.querySelector(".explore3d"));
   check("3D: scene element is the handle's node", root2.querySelector(".explore3d") === fake.element);
   // PoGo layout v2: same minimal chrome in 3D — no hero panel, the
@@ -713,7 +796,7 @@ if (abilityBtn) {
     secondFightRetried = true;
     click2("#retry-btn");
     check("3D: retry returns to the clearing via Begin",
-      click2("#begin-btn") && !!root2.querySelector(".explore3d"));
+      steppedBegin(root2) && !!root2.querySelector(".explore3d"));
   }
   // A death-retry starts a fresh run, which disposes the old scene
   // exactly once; an uninterrupted run never disposes it.
@@ -740,10 +823,12 @@ if (abilityBtn) {
   };
 
   new App(root3).start();
+  check("trap flow: title follows loading", await bootToTitle(root3));
+  check("trap flow: new game opens creation", click3("#new-game-btn") && !!q3("#create-step-1"));
   check("trap button removed: no test entry on creation screen", !q3("#test-trap-btn"));
   check("trap button removed: no test-entry label anywhere",
     !text3().includes("Test: Figure Four Trap"));
-  check("trap via walk: begin a run", click3("#begin-btn"));
+  check("trap via walk: begin a run", steppedBegin(root3));
   check("trap via walk: adventure screen up", !!q3("#walk-btn"));
 
   // Walk like a player (dismissing event modals, fleeing fights,
@@ -762,7 +847,7 @@ if (abilityBtn) {
     }
     if (q3("#retry-btn")) {
       click3("#retry-btn");
-      click3("#begin-btn");
+      steppedBegin(root3);
       continue;
     }
     if (q3("#continue-btn")) {
@@ -794,6 +879,102 @@ if (abilityBtn) {
   check("trap via walk: Continue after leaving", click3("#trap-continue-btn"));
   check("trap via walk: card dismissed, adventure continues",
     !q3("#trap-overlay") && !!q3("#walk-btn"));
+}
+
+// ---- Continue: save -> fresh launch -> restore; death clears it ----
+// Dec 25: the title screen's Continue is a real save, not a stub.
+// Build a named hero, walk once (the first distance target is
+// 200-350m, so one 40-90m Walk can only move the counter — no
+// event, monster or trap can fire), then relaunch the App fresh
+// and Continue: name, species/class, HP and distance must come
+// back. Then play the restored hero to death — recklessly, no
+// potions, shoving the Figure Four — and the save must be gone.
+{
+  setSeed(4242);
+  const root4 = document.createElement("div");
+  document.body.appendChild(root4);
+  const q4 = (sel: string) => root4.querySelector(sel) as HTMLElement | null;
+  const click4 = (sel: string): boolean => {
+    const el = q4(sel);
+    if (!el) return false;
+    el.click();
+    return true;
+  };
+
+  new App(root4).start();
+  check("continue flow: title follows loading", await bootToTitle(root4));
+  check("continue flow: new game opens creation", click4("#new-game-btn") && !!q4("#create-step-1"));
+  const nameInput = root4.querySelector<HTMLInputElement>("#hero-name")!;
+  nameInput.value = "Pippin";
+  nameInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  check("continue flow: pick Dwarf + Fighter",
+    click4('[data-species="Dwarf"]') && click4("#create-next-btn") &&
+    click4('[data-class="Fighter"]') && click4("#create-next-btn"));
+  check("continue flow: review names the hero",
+    (root4.querySelector("#preview-card")?.textContent ?? "").includes("Pippin"));
+  check("continue flow: begin the run", click4("#begin-btn") && !!q4("#walk-btn"));
+  const save0 = readSaveFile();
+  check("continue flow: save holds the fresh hero at 0m",
+    !!save0 && save0.name === "Pippin" && save0.species === "Dwarf" &&
+    save0.className === "Fighter" && save0.totalDistance === 0);
+  check("continue flow: one quiet walk", click4("#walk-btn"));
+  const save1 = readSaveFile();
+  check("continue flow: save tracks the walked distance",
+    !!save1 && (save1.totalDistance ?? 0) > 0 && save1.hp === save1.maxHp);
+
+  // Fresh launch: a brand-new App over the same storage.
+  const root5 = document.createElement("div");
+  document.body.appendChild(root5);
+  const text5 = () => root5.textContent ?? "";
+  const q5 = (sel: string) => root5.querySelector(sel) as HTMLElement | null;
+  const click5 = (sel: string): boolean => {
+    const el = q5(sel);
+    if (!el) return false;
+    el.click();
+    return true;
+  };
+  new App(root5).start();
+  check("continue flow: relaunch reaches the title", await bootToTitle(root5));
+  check("continue flow: title names the saved hero", text5().includes("Pippin"));
+  check("continue enabled with a save",
+    !(root5.querySelector("#continue-btn") as HTMLButtonElement).disabled);
+  check("continue restores the adventure screen",
+    click5("#continue-btn") && !!q5("#walk-btn"));
+  check("continue restores portrait HP",
+    q5("#portrait-hp")?.textContent === `${save1!.hp}/${save1!.maxHp}`);
+  check("continue restores distance",
+    q5("#adv-dist")?.textContent === `${save1!.totalDistance}`);
+  check("continue restores identity on the sheet",
+    click5("#sheet-btn") && text5().includes("HERO PROFILE: Pippin") &&
+    text5().includes("Species: Dwarf | Class: Fighter") &&
+    click5("#sheet-back-btn"));
+
+  // Play the restored hero to death: never heal, never flee, shove
+  // the Figure Four whenever it appears. The defeat panel is the
+  // death state; the save must already be cleared behind it.
+  let died = false;
+  for (let i = 0; i < 1500 && !died; i++) {
+    if (q5("#retry-btn")) { died = true; break; }
+    if (q5("#trap-overlay")) {
+      if (q5("#trap-continue-btn")) click5("#trap-continue-btn");
+      else if (q5("#trap-choice-shove")) click5("#trap-choice-shove");
+      else click5("#trap-choice-leave");
+      continue;
+    }
+    if (q5("#event-overlay")) { click5("#event-continue-btn"); continue; }
+    if (q5("#continue-btn")) { click5("#continue-btn"); continue; }
+    if (q5("#attack-btn")) {
+      const atk = q5("#attack-btn") as HTMLButtonElement;
+      if (atk.disabled) click5("#wait-btn");
+      else atk.click();
+      await sleep(850); // let the monster's delayed turn land
+      continue;
+    }
+    if (!click5("#walk-btn")) await sleep(50);
+  }
+  check("continue flow: the restored hero can die", died);
+  check("death clears the save (no resurrection via Continue)",
+    dom.window.localStorage.getItem("dnd-rpg-save-v1") === null);
 }
 
 console.log(failed ? "\nUI TEST: FAILURES PRESENT" : "\nUI TEST: ALL GREEN");

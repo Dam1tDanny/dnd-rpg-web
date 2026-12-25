@@ -63,6 +63,36 @@ const EXPLORE_WALK_CHUNK = 40;
 const CHECKPOINT_EVERY = 100;
 const EXPLORE_MODE_KEY = "dnd-explore-mode";
 
+/**
+ * Continue save (Dec 25): one localStorage snapshot of the current
+ * hero + progress, written whenever the state settles (Begin,
+ * checkpoint crossings, combat end, event/trap resolution, shop).
+ * Death clears it — Continue must never resurrect a dead hero.
+ */
+const SAVE_KEY = "dnd-rpg-save-v1";
+
+/** Loading-screen beat before the title screen (skippable by tap). */
+const BOOT_DELAY_MS = 950;
+
+interface SaveData {
+  v: 1;
+  name: string;
+  species: string;
+  className: string;
+  hp: number;
+  maxHp: number;
+  ac: number;
+  level: number;
+  xp: number;
+  gold: number;
+  potions: number;
+  weapon: string;
+  damageDice: number;
+  stats: Record<string, number>;
+  relentlessEnduranceUsed: boolean;
+  totalDistance: number;
+}
+
 /** Rotating minstrel lines for cb.onNpcApproach (toast only, no journal). */
 const MINSTREL_LINES = [
   "<b>Wandering Minstrel:</b> “Evening, traveler. Mind the stones east of here — something's been nesting.”",
@@ -181,7 +211,11 @@ export class App {
   private readonly exploreFactory: (cb: ExploreCallbacks, look: HeroLook) => ExploreHandle;
   private readonly exploreSupportedFn: () => boolean;
   /** Which screen is up; gates explore callbacks and resume decisions. */
-  private screen: "creation" | "adventure" | "combat" = "creation";
+  private screen: "boot" | "title" | "creation" | "adventure" | "combat" = "boot";
+  /** Loading-screen auto-advance timer (tap skips it). */
+  private bootTimer = 0;
+  /** Stepped creation (Dec 25): 1 species, 2 class, 3 review. */
+  private createStep = 1;
   /** Player's mode preference (persisted); default 3D when supported. */
   private explorePref: "3d" | "2d" = "3d";
   /** Mode the adventure screen actually rendered in (after fallback). */
@@ -267,13 +301,188 @@ export class App {
   }
 
   start(): void {
-    this.showCreation();
+    this.showBoot();
+  }
+
+  // ------------------------------------------------------------- boot/title
+
+  /**
+   * Boot flow (Dec 25, Danny's ask): launch no longer drops the
+   * player straight onto the crowded creation page. A short loading
+   * screen first (title + a loading bar; ~1s or a tap to skip), then
+   * a title screen with exactly two choices — New Game (stepped
+   * creation) and Continue (the saved hero, when one exists).
+   */
+  private showBoot(): void {
+    this.screen = "boot";
+    this.setMode("title");
+    this.root.innerHTML = `
+      <div class="loading-screen" id="loading-screen" role="status" aria-label="Loading">
+        <div class="loading-moon" aria-hidden="true">🐉</div>
+        <h1 class="title">D&amp;D Location RPG</h1>
+        <div class="loading-bar" aria-hidden="true"><div class="loading-fill"></div></div>
+        <p class="hint loading-hint">Entering the Thornwood Clearing…</p>
+      </div>
+    `;
+    const advance = () => {
+      if (this.screen !== "boot") return;
+      if (this.bootTimer) window.clearTimeout(this.bootTimer);
+      this.bootTimer = 0;
+      this.showTitle();
+    };
+    this.root.querySelector("#loading-screen")!.addEventListener("click", advance);
+    this.bootTimer = window.setTimeout(advance, BOOT_DELAY_MS);
+  }
+
+  private showTitle(): void {
+    this.screen = "title";
+    this.setMode("title");
+    const save = this.readSave();
+    this.root.innerHTML = `
+      <div class="title-screen">
+        <div class="hero-banner">
+          <img src="${HERO_ART.src}" alt="${esc(HERO_ART.alt)}" draggable="false" />
+          <div class="hero-banner-text">
+            <h1 class="title">🐉 D&amp;D Location RPG</h1>
+            <p class="subtitle">Web alpha — the Trinket prototype, now with buttons</p>
+          </div>
+        </div>
+        <div class="title-actions">
+          <button class="btn" id="new-game-btn">🗡️ New Game</button>
+          <button class="btn secondary" id="continue-btn" ${save ? "" : "disabled"}>▶️ Continue</button>
+          ${save
+            ? `<p class="hint title-save-note">${esc(save.name)} — ${esc(save.species)} ${esc(save.className)} · Lv ${save.level} · 👟 ${save.totalDistance} m</p>`
+            : `<p class="hint title-save-note">No saved hero yet</p>`}
+        </div>
+      </div>
+    `;
+    this.root.querySelector("#new-game-btn")!.addEventListener("click", () => {
+      this.createStep = 1;
+      this.showCreation();
+    });
+    const continueBtn = this.root.querySelector<HTMLButtonElement>("#continue-btn")!;
+    if (save) continueBtn.addEventListener("click", () => this.continueRun(save));
+  }
+
+  // ------------------------------------------------------------------- save
+
+  /** Snapshot the current hero + progress. No-op without a live run. */
+  private saveGame(): void {
+    if (!this.player || !this.engine || this.player.dead) return;
+    const p = this.player;
+    const data: SaveData = {
+      v: 1,
+      name: p.name,
+      species: p.speciesName,
+      className: p.className,
+      hp: p.hp,
+      maxHp: p.maxHp,
+      ac: p.ac,
+      level: p.level,
+      xp: p.xp,
+      gold: p.gold,
+      potions: p.potions,
+      weapon: p.weapon,
+      damageDice: p.damageDice,
+      stats: { ...p.stats },
+      relentlessEnduranceUsed: p.relentlessEnduranceUsed,
+      totalDistance: this.engine.totalDistance,
+    };
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    } catch {
+      // Storage unavailable (private mode, blocked) — Continue just
+      // stays disabled; the run itself is unaffected.
+    }
+  }
+
+  /** Death (or a fresh boot with no hero) removes any saved run. */
+  private clearSave(): void {
+    try {
+      localStorage.removeItem(SAVE_KEY);
+    } catch {
+      // Nothing to clear if storage itself is unavailable.
+    }
+  }
+
+  /** Read + validate the save; a corrupt snapshot counts as no save. */
+  private readSave(): SaveData | null {
+    let raw: string | null = null;
+    try {
+      raw = localStorage.getItem(SAVE_KEY);
+    } catch {
+      return null;
+    }
+    if (!raw) return null;
+    try {
+      const data = JSON.parse(raw) as SaveData;
+      if (
+        data.v !== 1 ||
+        typeof data.name !== "string" ||
+        !SPECIES_REGISTRY[data.species] ||
+        !CLASS_REGISTRY[data.className] ||
+        ![data.hp, data.maxHp, data.ac, data.level, data.xp, data.gold, data.potions, data.totalDistance].every(
+          (n) => typeof n === "number" && Number.isFinite(n)
+        ) ||
+        data.hp <= 0
+      ) {
+        this.clearSave();
+        return null;
+      }
+      return data;
+    } catch {
+      this.clearSave();
+      return null;
+    }
+  }
+
+  /**
+   * Continue: rebuild the saved hero and drop them back into the
+   * clearing at the saved distance. The Character constructor
+   * re-derives everything from species/class; the snapshot then
+   * overwrites the fields a run can change (level/XP, grown max HP,
+   * Paladin AC, Monk die, spent Relentless Endurance…). Exact 3D
+   * position and any pending monster are NOT restored — the hero
+   * spawns fresh in the clearing, at the saved total distance.
+   */
+  private continueRun(save: SaveData): void {
+    const hero = new Character(save.name, save.species, save.className);
+    hero.level = save.level;
+    hero.xp = save.xp;
+    hero.maxHp = save.maxHp;
+    hero.hp = Math.min(save.hp, save.maxHp);
+    hero.ac = save.ac;
+    hero.gold = save.gold;
+    hero.potions = save.potions;
+    hero.weapon = save.weapon;
+    hero.damageDice = save.damageDice;
+    for (const [stat, v] of Object.entries(save.stats)) {
+      if (stat in hero.stats && typeof v === "number") {
+        hero.stats[stat as keyof typeof hero.stats] = v;
+      }
+    }
+    hero.relentlessEnduranceUsed = save.relentlessEnduranceUsed;
+
+    this.player = hero;
+    this.engine = new AdventureEngine(hero);
+    this.engine.totalDistance = save.totalDistance;
+    this.heroName = save.name;
+    this.pickedSpecies = save.species;
+    this.pickedClass = save.className;
+    this.pendingMonster = null;
+    this.distanceAccumulator = 0;
+    this.lastCheckpoint = 0;
+    this.npcLineIndex = 0;
+    this.exploreUnavailableNoted = false;
+    this.journal.clear();
+    this.journal.add(`👟 Welcome back, ${save.name}. The clearing remembers you — ${save.totalDistance} m in.`);
+    this.showAdventure();
   }
 
   // ---------------------------------------------------------------- creation
 
-  private setMode(mode: "creation" | "adventure" | "combat"): void {
-    this.root.classList.remove("creation-mode", "adventure-mode", "combat-mode");
+  private setMode(mode: "title" | "creation" | "adventure" | "combat"): void {
+    this.root.classList.remove("title-mode", "creation-mode", "adventure-mode", "combat-mode");
     this.root.classList.add(`${mode}-mode`);
   }
 
@@ -282,6 +491,7 @@ export class App {
     this.combat = null;
     this.engine = null;
     this.screen = "creation";
+    this.createStep = 1;
     // The clearing belongs to the previous hero's run: release GL and
     // clear every pending-encounter trace. A fresh hero retries 3D even
     // if creation failed last run (transient GL failures happen).
@@ -321,34 +531,48 @@ export class App {
       })
       .join("");
 
+    // Stepped creation (Dec 25, Danny's ask): the old single page
+    // stacked banner + name + both pickers + preview until labels
+    // clipped over the portraits and everything competed at once.
+    // Now species and class each get their own step — a grid of
+    // compact tiles with the name and a short line UNDER each
+    // portrait — and a roomy Review step carries the preview that
+    // used to be squeezed at the bottom. The banner/title moved to
+    // the title screen; this screen opens on the name + species.
     this.root.innerHTML = `
-      <div class="hero-banner">
-        <img src="${HERO_ART.src}" alt="${esc(HERO_ART.alt)}" draggable="false" />
-        <div class="hero-banner-text">
-          <h1 class="title">🐉 D&amp;D Location RPG</h1>
-          <p class="subtitle">Web alpha — the Trinket prototype, now with buttons</p>
+      <div class="create-head">
+        <h1 class="title create-title">⚔️ Create Your Hero</h1>
+        <p class="step-dots" id="step-dots" aria-live="polite"></p>
+      </div>
+
+      <section class="create-step" id="create-step-1">
+        <div class="card">
+          <label class="field-label" for="hero-name">Hero name</label>
+          <input id="hero-name" class="name-input" maxlength="24" value="${esc(this.heroName)}" />
         </div>
-      </div>
+        <div class="picker-wrap">
+          <span class="field-label">Species — pick your people</span>
+          <div class="picker-scroll"><div class="picker-grid" id="species-grid">${speciesCards}</div></div>
+        </div>
+      </section>
 
-      <div class="card">
-        <label class="field-label" for="hero-name">Hero name</label>
-        <input id="hero-name" class="name-input" maxlength="24" value="${esc(this.heroName)}" />
-      </div>
+      <section class="create-step" id="create-step-2" hidden>
+        <div class="picker-wrap">
+          <span class="field-label">Class — pick your path</span>
+          <div class="picker-scroll"><div class="picker-grid" id="class-grid">${classCards}</div></div>
+        </div>
+      </section>
 
-      <div class="picker-wrap">
-        <span class="field-label">Species</span>
-        <div class="picker-scroll"><div class="picker-grid" id="species-grid">${speciesCards}</div></div>
-      </div>
+      <section class="create-step" id="create-step-3" hidden>
+        <div class="card review-card" id="preview-card"></div>
+      </section>
 
-      <div class="picker-wrap">
-        <span class="field-label">Class</span>
-        <div class="picker-scroll"><div class="picker-grid" id="class-grid">${classCards}</div></div>
-      </div>
-
-      <div class="card" id="preview-card"></div>
-
-      <div class="action-footer">
-        <button class="btn" id="begin-btn">⚔️ Begin Adventure</button>
+      <div class="action-footer create-footer">
+        <div class="btn-row">
+          <button class="btn secondary" id="create-back-btn">← Title</button>
+          <button class="btn" id="create-next-btn">Next: Class →</button>
+          <button class="btn" id="begin-btn" hidden>⚔️ Begin Adventure</button>
+        </div>
       </div>
     `;
 
@@ -377,7 +601,24 @@ export class App {
       });
     });
 
+    this.root.querySelector("#create-back-btn")!.addEventListener("click", () => {
+      if (this.createStep <= 1) {
+        // Backing out of step 1 returns to the title screen.
+        this.showTitle();
+      } else {
+        this.createStep -= 1;
+        this.renderCreateStep();
+      }
+    });
+    this.root.querySelector("#create-next-btn")!.addEventListener("click", () => {
+      if (this.createStep < 3) {
+        this.createStep += 1;
+        this.renderCreateStep();
+      }
+    });
+
     this.updatePreview();
+    this.renderCreateStep();
 
     this.root.querySelector("#begin-btn")!.addEventListener("click", () => {
       this.startRun();
@@ -391,6 +632,34 @@ export class App {
     });
   }
 
+  /**
+   * Show exactly one creation step and set the sticky footer to match:
+   * Back/Next on steps 1–2 (Back reads "← Title" on step 1), Back +
+   * Begin on the Review step. Selections and the name live in App
+   * fields, so stepping back and forth never loses them.
+   */
+  private renderCreateStep(): void {
+    const names = ["Species", "Class", "Review"];
+    for (let i = 1; i <= 3; i++) {
+      const section = this.root.querySelector<HTMLElement>(`#create-step-${i}`);
+      if (section) section.hidden = i !== this.createStep;
+    }
+    const dots = this.root.querySelector("#step-dots");
+    if (dots) {
+      dots.textContent = `Step ${this.createStep} of 3 — ${names[this.createStep - 1]}`;
+    }
+    const back = this.root.querySelector<HTMLButtonElement>("#create-back-btn");
+    const next = this.root.querySelector<HTMLButtonElement>("#create-next-btn");
+    const begin = this.root.querySelector<HTMLButtonElement>("#begin-btn");
+    if (back) back.textContent = this.createStep <= 1 ? "← Title" : "← Back";
+    if (next) {
+      next.hidden = this.createStep >= 3;
+      next.textContent = this.createStep === 1 ? "Next: Class →" : "Next: Review →";
+    }
+    if (begin) begin.hidden = this.createStep !== 3;
+    if (this.createStep === 3) this.updatePreview();
+  }
+
   /** Fresh hero + engine and a clean slate for a new run (Begin). */
   private startRun(): void {
     this.player = new Character(this.heroName, this.pickedSpecies, this.pickedClass);
@@ -401,6 +670,8 @@ export class App {
     this.npcLineIndex = 0;
     this.exploreUnavailableNoted = false;
     this.journal.clear();
+    // Begin is a settle point: the fresh hero becomes the Continue save.
+    this.saveGame();
   }
 
   /** Live hero-stat preview under the pickers. */
@@ -414,6 +685,7 @@ export class App {
       <div class="preview-flex">
         ${art ? `<span class="art-wrap"><img class="preview-art" src="${art.src}" alt="${esc(art.alt)}" draggable="false" />${classChipHtml(this.pickedSpecies, this.pickedClass)}</span>` : ""}
         <div class="preview-stats">
+          <div class="preview-name">🗡️ ${esc(hero.name)} <span class="preview-sub">${esc(this.pickedSpecies)} · ${esc(this.pickedClass)}</span></div>
           <div class="bar-label"><span>❤️ HP</span><strong>${hero.hp}/${hero.maxHp}</strong></div>
           <div class="hpbar"><div style="width:${hpWidth(hero.hp, hero.maxHp)}"></div></div>
           <div class="stat-chips">
@@ -599,6 +871,10 @@ export class App {
           this.showEventModal(event, playerDied ? () => this.showAdventureDefeat() : undefined);
         } else if (playerDied) this.showAdventureDefeat();
         else if (monster) this.showCombat(monster);
+        // The walk settled (event applied, trap opened, or a fight
+        // about to start): snapshot for Continue. Death already
+        // cleared the save via the defeat panel.
+        if (!playerDied) this.saveGame();
       });
     }
 
@@ -735,6 +1011,9 @@ export class App {
     } else {
       this.toastCheckpointIfCrossed();
     }
+    // Chunk settled: snapshot for Continue (saveGame itself refuses
+    // a dead hero, and the defeat path above already cleared it).
+    this.saveGame();
     this.updateAdventureBars();
     this.syncExploreHud();
   }
@@ -751,6 +1030,8 @@ export class App {
         ? "Deeper wilds (600 m) hold worse things…"
         : "Owlbear country now. Careful.";
     this.explore.toast(`<b>Checkpoint — ${crossed} m.</b> ${flavor}`);
+    // A checkpoint crossing is a settle point for the Continue save.
+    this.saveGame();
   }
 
   /** Ring stepped into, or Face tapped: open the unchanged combat screen. */
@@ -894,6 +1175,9 @@ export class App {
     this.afterEventModal = null;
     if (this.canResumeExplore()) this.explore?.resume();
     if (after) after();
+    // Event resolved and dismissed: snapshot (a killing event's
+    // follow-up already cleared the save; saveGame refuses the dead).
+    this.saveGame();
   }
 
   /**
@@ -994,6 +1278,7 @@ export class App {
     this.trapDied = false;
     if (this.canResumeExplore()) this.explore?.resume();
     if (died) this.showAdventureDefeat();
+    else this.saveGame(); // trap concluded: snapshot the outcome
   }
 
   /**
@@ -1018,6 +1303,8 @@ export class App {
    * event + DEFEAT lines.
    */
   private showAdventureDefeat(): void {
+    // Death ends the run for good: Continue must not resurrect.
+    this.clearSave();
     this.explore?.pause();
     this.updateAdventureBars();
     const footer = this.root.querySelector(".action-footer");
@@ -1131,6 +1418,7 @@ export class App {
       this.journal.addMany(lines);
       feedback.textContent = lines.map((l) => l.trim()).join(" ");
       this.updateAdventureBars();
+      this.saveGame(); // shop/inventory changes settle the snapshot too
     };
 
     // Through to the full sheet (stats, traits, abilities): close the
@@ -2014,6 +2302,8 @@ export class App {
 
     if (this.combat.fled) {
       // Escaped: no loot, no XP, no catch-breath — just walk it off.
+      // The fight is over and the hero lives: snapshot for Continue.
+      this.saveGame();
       this.updateCombatBars();
       controls.innerHTML = `<button class="btn" id="continue-btn">🚶 Slip back to the trail</button>`;
       this.root.querySelector("#continue-btn")!.addEventListener("click", () => {
@@ -2022,6 +2312,8 @@ export class App {
       });
     } else if (this.combat.playerWon) {
       this.journal.addMany(this.combat.victoryLines());
+      // Victory paid out (XP/gold/rest applied): snapshot for Continue.
+      this.saveGame();
       this.updateCombatBars();
       controls.innerHTML = `<button class="btn" id="continue-btn">🚶 Continue Journey</button>`;
       this.root.querySelector("#continue-btn")!.addEventListener("click", () => {
@@ -2029,6 +2321,8 @@ export class App {
         this.showAdventure();
       });
     } else {
+      // Combat death ends the run: Continue must not resurrect.
+      this.clearSave();
       this.journal.addMany(this.combat.defeatLines());
       this.updateCombatBars();
       controls.innerHTML = `

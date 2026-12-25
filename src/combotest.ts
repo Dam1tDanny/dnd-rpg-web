@@ -462,8 +462,10 @@ async function clampedTapUiCheck(): Promise<void> {
   try {
     const app = new App(root, { exploreFactory, exploreSupportedFn: () => true, arenaFactory });
     app.start();
-    root.querySelector<HTMLElement>('[data-species="Human"]')?.click();
-    root.querySelector<HTMLElement>('[data-class="Fighter"]')?.click();
+    if (!(await bootAndCreate(root, "Human", "Fighter"))) {
+      fail(where, "boot/title/stepped-creation navigation failed");
+      return;
+    }
     root.querySelector<HTMLElement>("#begin-btn")?.click();
     const faceBtn = () => root.querySelector<HTMLButtonElement>("#face-btn");
     let guard = 0;
@@ -485,7 +487,7 @@ async function clampedTapUiCheck(): Promise<void> {
       }
       if (root.querySelector("#retry-btn")) {
         root.querySelector<HTMLElement>("#retry-btn")!.click();
-        root.querySelector<HTMLElement>("#begin-btn")?.click();
+        steppedBegin(root);
         await sleep(5);
         continue;
       }
@@ -551,6 +553,51 @@ async function clampedTapUiCheck(): Promise<void> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// ------------------------------------------------- boot flow navigation
+// Dec 25: launch goes loading -> title -> stepped creation (species,
+// class, review). These helpers drive that flow the way a player taps
+// it — the loading screen skips on tap, so this stays fast even x108.
+
+async function bootToTitle(root: HTMLElement): Promise<boolean> {
+  for (let i = 0; i < 200; i++) {
+    if (root.querySelector("#new-game-btn")) return true;
+    root.querySelector<HTMLElement>("#loading-screen")?.click();
+    await sleep(5);
+  }
+  return !!root.querySelector("#new-game-btn");
+}
+
+function steppedClick(root: HTMLElement, sel: string): boolean {
+  const el = root.querySelector<HTMLElement>(sel);
+  if (!el) return false;
+  el.click();
+  return true;
+}
+
+/** From creation step 1 (fresh, or a death-retry return): Next, Next, Begin. */
+function steppedBegin(root: HTMLElement): boolean {
+  return (
+    steppedClick(root, "#create-next-btn") &&
+    steppedClick(root, "#create-next-btn") &&
+    steppedClick(root, "#begin-btn")
+  );
+}
+
+/**
+ * Title -> New Game -> pick species (step 1) and class (step 2) ->
+ * land on the Review step with Begin visible. Does NOT click Begin:
+ * callers check the review preview first, then begin themselves.
+ */
+async function bootAndCreate(root: HTMLElement, species: string, cls: string): Promise<boolean> {
+  if (!(await bootToTitle(root))) return false;
+  if (!steppedClick(root, "#new-game-btn")) return false;
+  if (!steppedClick(root, `[data-species="${species}"]`)) return false;
+  if (!steppedClick(root, "#create-next-btn")) return false;
+  if (!steppedClick(root, `[data-class="${cls}"]`)) return false;
+  if (!steppedClick(root, "#create-next-btn")) return false;
+  return !!root.querySelector("#begin-btn");
+}
+
 interface UiResult {
   status: "pass" | "fail";
   monster: string;
@@ -576,12 +623,8 @@ async function uiCombo(species: string, cls: string, comboIdx: number): Promise<
     };
     try {
       new App(root, { exploreSupportedFn: () => false }).start();
-      // --- creation: portrait + chip + stats ---
-      const spCard = root.querySelector<HTMLElement>(`[data-species="${species}"]`);
-      const clCard = root.querySelector<HTMLElement>(`[data-class="${cls}"]`);
-      if (!spCard || !clCard) throw new Error("picker card missing");
-      spCard.click();
-      clCard.click();
+      // --- boot + stepped creation: portrait + chip + stats (Review step) ---
+      if (!(await bootAndCreate(root, species, cls))) throw new Error("boot/creation navigation failed");
       const previewArt = q<HTMLImageElement>("#preview-card .preview-art");
       if (!previewArt || previewArt.src !== SPECIES_ART[species].src) throw new Error("preview portrait is not the species art");
       const chip = q<HTMLImageElement>("#preview-card .class-chip");
