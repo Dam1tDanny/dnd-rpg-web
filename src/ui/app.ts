@@ -88,6 +88,15 @@ interface SaveData {
   potions: number;
   weapon: string;
   damageDice: number;
+  /** Loot gear (Dec 26, 2026). Optional: saves written before the loot
+   *  system landed simply have none of these — Continue treats missing
+   *  fields as starting gear (tier 0, no bonus, no loot armor). The
+   *  armor's +AC is already inside `ac` above; tier/name are kept so
+   *  the drop ladder and the inventory row survive a reload. */
+  weaponBonus?: number;
+  weaponTier?: number;
+  armorTier?: number;
+  armorName?: string | null;
   stats: Record<string, number>;
   relentlessEnduranceUsed: boolean;
   totalDistance: number;
@@ -384,6 +393,10 @@ export class App {
       potions: p.potions,
       weapon: p.weapon,
       damageDice: p.damageDice,
+      weaponBonus: p.weaponBonus,
+      weaponTier: p.weaponTier,
+      armorTier: p.armorTier,
+      armorName: p.armorName,
       stats: { ...p.stats },
       relentlessEnduranceUsed: p.relentlessEnduranceUsed,
       totalDistance: this.engine.totalDistance,
@@ -456,6 +469,13 @@ export class App {
     hero.potions = save.potions;
     hero.weapon = save.weapon;
     hero.damageDice = save.damageDice;
+    // Loot gear (Dec 26): restore the drop ladder + flat bonus. `ac`
+    // above already includes the armor tiers' +AC, so only the tier
+    // and name are needed here (for future drops and the inventory row).
+    hero.weaponBonus = typeof save.weaponBonus === "number" ? save.weaponBonus : 0;
+    hero.weaponTier = typeof save.weaponTier === "number" ? save.weaponTier : 0;
+    hero.armorTier = typeof save.armorTier === "number" ? save.armorTier : 0;
+    hero.armorName = typeof save.armorName === "string" ? save.armorName : null;
     for (const [stat, v] of Object.entries(save.stats)) {
       if (stat in hero.stats && typeof v === "number") {
         hero.stats[stat as keyof typeof hero.stats] = v;
@@ -1392,7 +1412,7 @@ export class App {
         <div class="inv-row"><span>❤️ HP</span><strong id="menu-hp">${player.hp}/${player.maxHp}</strong></div>
         <div class="inv-row"><span>🪙 Gold</span><strong id="menu-gold">${player.gold}</strong></div>
         <div class="inv-row"><span>🧪 ${esc(POTION.name)}</span><strong>× <span id="menu-potions">${player.potions}</span></strong></div>
-        <div class="inv-row"><span>🗡️ Weapon</span><strong>${esc(player.weapon)} (1d${player.damageDice})</strong></div>
+        <div class="inv-row"><span>🗡️ Weapon</span><strong>${esc(player.weapon)} (1d${player.damageDice}${player.weaponBonus > 0 ? ` +${player.weaponBonus}` : ""})</strong></div>${player.armorName ? `<div class="inv-row"><span>🛡️ Armor</span><strong>${esc(player.armorName)} (+${player.armorTier} AC)</strong></div>` : ""}
 
         <h3 class="menu-section">🛒 Shop</h3>
         <p class="hint" style="text-align:left;margin:4px 0 8px">${esc(POTION.name)} — restores 2d4+2 HP. Costs ${POTION.price}g.</p>
@@ -1562,7 +1582,7 @@ export class App {
           <div class="bar-label map-head"><span>🎒 Bag</span><button class="btn secondary btn-small" id="bag-close" aria-label="Close bag">✕</button></div>
           <div class="inv-row"><span>🧪 ${esc(POTION.name)} (swift — drink + attack)</span><strong>× <span id="bag-potions">${player.potions}</span></strong></div>
           <div class="inv-row"><span>🪙 Gold</span><strong id="bag-gold">${player.gold}</strong></div>
-          <div class="inv-row"><span>🗡️ Weapon</span><strong>${esc(player.weapon)} (1d${player.damageDice})</strong></div>
+          <div class="inv-row"><span>🗡️ Weapon</span><strong>${esc(player.weapon)} (1d${player.damageDice}${player.weaponBonus > 0 ? ` +${player.weaponBonus}` : ""})</strong></div>${player.armorName ? `<div class="inv-row"><span>🛡️ Armor</span><strong>${esc(player.armorName)} (+${player.armorTier} AC)</strong></div>` : ""}
           <button class="btn" id="bag-drink-btn" style="margin-top:8px">🧪 Drink potion</button>
         </div>
       </div>

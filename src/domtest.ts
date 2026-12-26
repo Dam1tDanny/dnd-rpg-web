@@ -63,7 +63,7 @@ function steppedBegin(r: HTMLElement): boolean {
 }
 
 /** The Continue snapshot in localStorage, or null. */
-function readSaveFile(): { name?: string; species?: string; className?: string; hp?: number; maxHp?: number; totalDistance?: number } | null {
+function readSaveFile(): { name?: string; species?: string; className?: string; hp?: number; maxHp?: number; totalDistance?: number; weapon?: string; damageDice?: number; weaponBonus?: number; weaponTier?: number; armorTier?: number; armorName?: string | null } | null {
   try {
     const raw = dom.window.localStorage.getItem("dnd-rpg-save-v1");
     return raw ? JSON.parse(raw) : null;
@@ -74,7 +74,11 @@ function readSaveFile(): { name?: string; species?: string; className?: string; 
 
 const seed = (typeof process !== "undefined" && (process as unknown as { env?: Record<string, string> }).env?.["DOMTEST_SEED"])
   ? parseInt((process as unknown as { env: Record<string, string> }).env["DOMTEST_SEED"], 10)
-  : 2032; // seed 2032: the scripted hero survives the whole flow
+  : 2033; // seed 2033: the scripted hero survives the whole flow
+  // (was 2032 until Dec 26, 2026 — the monster-roster/pacing/loot
+  // changes legitimately reshuffled the seeded sequence, and under
+  // 2032 the scripted Dragonborn now dies to its second fight.
+  // 2033/2036/2037 were scanned; 2033 is the nearest green seed.)
 setSeed(seed);
 const root = document.getElementById("app")!;
 new App(root).start();
@@ -884,7 +888,7 @@ if (abilityBtn) {
 // ---- Continue: save -> fresh launch -> restore; death clears it ----
 // Dec 25: the title screen's Continue is a real save, not a stub.
 // Build a named hero, walk once (the first distance target is
-// 200-350m, so one 40-90m Walk can only move the counter — no
+// 120-220m, so one 40-90m Walk can only move the counter — no
 // event, monster or trap can fire), then relaunch the App fresh
 // and Continue: name, species/class, HP and distance must come
 // back. Then play the restored hero to death — recklessly, no
@@ -975,6 +979,50 @@ if (abilityBtn) {
   check("continue flow: the restored hero can die", died);
   check("death clears the save (no resurrection via Continue)",
     dom.window.localStorage.getItem("dnd-rpg-save-v1") === null);
+}
+
+// ---- Loot gear save/Continue (Dec 26, 2026) ----
+// A save written with loot gear must restore it: weapon name + die,
+// armor tier + name (its +AC rides inside the saved `ac`), and the
+// next snapshot written after Continue must keep the fields — the
+// drop ladder must not reset on reload.
+{
+  dom.window.localStorage.setItem("dnd-rpg-save-v1", JSON.stringify({
+    v: 1, name: "Looty", species: "Human", className: "Fighter",
+    hp: 11, maxHp: 11, ac: 14, level: 1, xp: 0, gold: 50, potions: 1,
+    weapon: "Knight's Longsword", damageDice: 12, weaponBonus: 0,
+    weaponTier: 2, armorTier: 1, armorName: "Brigand's Mail",
+    stats: { Strength_Mod: 1, Dexterity_Mod: 1, Constitution_Mod: 1, Intelligence_Mod: 1, Wisdom_Mod: 1, Charisma_Mod: 1 },
+    relentlessEnduranceUsed: false, totalDistance: 500,
+  }));
+  const root6 = document.createElement("div");
+  document.body.appendChild(root6);
+  const text6 = () => root6.textContent ?? "";
+  const q6 = (sel: string) => root6.querySelector(sel) as HTMLElement | null;
+  const click6 = (sel: string): boolean => {
+    const el = q6(sel);
+    if (!el) return false;
+    el.click();
+    return true;
+  };
+  new App(root6).start();
+  check("loot save: relaunch reaches the title", await bootToTitle(root6));
+  check("loot save: title names the geared hero", text6().includes("Looty"));
+  check("loot save: Continue restores the run", click6("#continue-btn") && !!q6("#walk-btn"));
+  check("loot save: sheet shows the loot weapon and armor",
+    click6("#sheet-btn") && text6().includes("Knight's Longsword") &&
+    text6().includes("Armor: Brigand's Mail") && click6("#sheet-back-btn"));
+  check("loot save: menu inventory lists the armor",
+    click6("#menu-btn") && text6().includes("Brigand's Mail") &&
+    text6().includes("(+1 AC)"));
+  click6("#menu-back-btn");
+  // One quiet walk (fresh engine target is 120-220m) settles a new
+  // snapshot; the gear fields must survive the rewrite.
+  click6("#walk-btn");
+  const saveL = readSaveFile();
+  check("loot save: snapshot after Continue keeps the gear",
+    !!saveL && saveL.weapon === "Knight's Longsword" && saveL.damageDice === 12 &&
+    saveL.weaponTier === 2 && saveL.armorTier === 1 && saveL.armorName === "Brigand's Mail");
 }
 
 console.log(failed ? "\nUI TEST: FAILURES PRESENT" : "\nUI TEST: ALL GREEN");

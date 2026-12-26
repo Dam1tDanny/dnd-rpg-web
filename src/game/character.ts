@@ -10,6 +10,7 @@ import {
   CLASS_LEVEL3_UPGRADES,
   CLASS_REGISTRY,
   POTION,
+  RANGED_WEAPONS,
   SPECIES_REGISTRY,
   xpForLevel,
   type LevelAbilityDef,
@@ -45,6 +46,19 @@ export class Character {
   primaryStat: StatName;
   weapon: string;
   damageDice: number;
+  /**
+   * Whether the hero's weapon family is ranged (bow / attack spells).
+   * Recorded from the CLASS weapon at creation — loot drops rename the
+   * weapon, and range must survive the rename (see loot.ts).
+   */
+  weaponRanged = false;
+  /** Flat damage bonus from loot weapons (d12-ceiling tiers). */
+  weaponBonus = 0;
+  /** Loot gear tiers (0 = starting gear). Caps live in registries.ts. */
+  weaponTier = 0;
+  armorTier = 0;
+  /** Name of the equipped loot armor, null while in starting gear. */
+  armorName: string | null = null;
 
   speciesTrait: string;
   classAbility: string;
@@ -96,6 +110,7 @@ export class Character {
     this.primaryStat = cls?.stat ?? "Strength_Mod";
     this.weapon = cls?.weapon ?? "Fists";
     this.damageDice = cls?.dice ?? 4;
+    this.weaponRanged = RANGED_WEAPONS.has(this.weapon);
 
     // Flavor
     this.speciesTrait = spec?.trait ?? "None";
@@ -207,7 +222,9 @@ export class Character {
         this.ac += 2; // Aura of Protection
       }
       if (this.className === "Monk") {
-        this.damageDice = 8; // Ki-Empowered Strikes: d6 -> d8
+        // Ki-Empowered Strikes: d6 -> d8 — but never a downgrade if a
+        // loot weapon already stepped the die past d8.
+        this.damageDice = Math.max(8, this.damageDice);
       }
     }
     return lines;
@@ -280,7 +297,10 @@ export class Character {
       `🗡️ HERO PROFILE: ${this.name}`,
       `Species: ${this.speciesName} | Class: ${this.className} | Level ${this.level}`,
       `HP: ${this.hp}/${this.maxHp} | AC: ${this.ac} | XP: ${this.xp} | 🪙 ${this.gold}g | 🧪 ${this.potions}`,
-      `Main Weapon: ${this.weapon} (1d${this.damageDice} + ${this.stats[this.primaryStat]})`,
+      `Main Weapon: ${this.weapon} (1d${this.damageDice} + ${this.stats[this.primaryStat]}${this.weaponBonus > 0 ? ` + ${this.weaponBonus}` : ""})`,
+      ...(this.armorName
+        ? [`Armor: ${this.armorName} (+${this.armorTier} AC from loot gear)`]
+        : []),
       `Species Trait: ${this.speciesTrait}`,
       `Class Ability: ${this.classAbility} - ${this.abilityDesc}`,
       `Attribute Modifiers:`,

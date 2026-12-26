@@ -12,6 +12,7 @@ import { Combat } from "./game/combat.js";
 import { AdventureEngine } from "./game/engine.js";
 import { FigureFourTrap, FIGURE_FOUR } from "./game/trap.js";
 import { ENCOUNTER_TABLES, getBiomeMonster, type Monster } from "./game/registries.js";
+import { rollVictoryLoot, upgradePossible } from "./game/loot.js";
 import { BattleGrid, chebyshev, PLAYER_MOVE } from "./game/grid.js";
 
 function makeMonster(name: string): Monster {
@@ -611,6 +612,143 @@ check("environmental events actually triggered", events > 0);
       }
     }
     check("engine surfaces the figure four as an unresolved WalkResult.trap", trapWalks >= 3 && exclusive);
+  }
+}
+
+console.log("--- encounter pacing (Dec 26 rework: no more 800m droughts) ---");
+{
+  // Simulate long walks in 40m chunks (the 3D explore chunk size) with
+  // an immortal hero; record the distance between monster spawns.
+  const gaps: number[] = [];
+  for (let seed = 0; seed < 60; seed++) {
+    setSeed(555000 + seed);
+    const hero = new Character("Pacer", "Human", "Fighter");
+    const eng = new AdventureEngine(hero);
+    let sinceMonster = 0;
+    for (let d = 0; d < 20000; d += 40) {
+      hero.hp = hero.maxHp;
+      const r = eng.walk(40);
+      sinceMonster += 40;
+      if (r.monster) {
+        gaps.push(sinceMonster);
+        sinceMonster = 0;
+      }
+      if (r.trap) r.trap.choose("leave");
+    }
+  }
+  const maxGap = Math.max(...gaps);
+  const meanGap = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+  console.log(`monster gaps over ${gaps.length} encounters: mean ${meanGap.toFixed(0)}m, max ${maxGap}m`);
+  check("pity cap holds: no gap over 360m (320 cap + one 40m chunk)", maxGap <= 360);
+  check("typical spacing lands in the 140–320m band", meanGap >= 140 && meanGap <= 320);
+}
+
+console.log("--- new monsters (CR 1/8–1/4 roster, Dec 26) ---");
+{
+  const newMonsters = ["Giant Rat", "Stirge", "Bandit", "Giant Centipede", "Giant Frog", "Wolf", "Giant Poisonous Snake"];
+  for (const name of newMonsters) {
+    const rate = winRate("Human", "Fighter", name, 300);
+    console.log(`Human Fighter L1 vs ${name}: ${(rate * 100).toFixed(0)}%`);
+    check(`${name} is beatable but real at L1 (15–99%)`, rate > 0.15 && rate < 0.995);
+  }
+  // Depth gating for the new roster: shallow pool is only the depth-0 five.
+  setSeed(777);
+  const shallow = new Set<string>();
+  for (let i = 0; i < 4000; i++) {
+    const m = getBiomeMonster("Forest", 0);
+    if (m) shallow.add(m.name);
+  }
+  check(
+    "depth-0 pool is exactly the five early monsters",
+    [...shallow].sort().join(", ") === "Bandit, Dire Wolf, Giant Rat, Goblin Scout, Stirge",
+  );
+  // Everything shows up by 900m.
+  const deep = new Set<string>();
+  for (let i = 0; i < 20000; i++) {
+    const m = getBiomeMonster("Forest", 900);
+    if (m) deep.add(m.name);
+  }
+  check("all 10 monsters appear in the deep pool", deep.size === 10);
+}
+
+console.log("--- victory loot (Dec 26: weapons & armor, two tiers) ---");
+{
+  // Drop rate: ~30% of victories while an upgrade is possible.
+  let drops = 0;
+  const trials = 2000;
+  for (let seed = 0; seed < trials; seed++) {
+    setSeed(880000 + seed);
+    const hero = new Character("Looter", "Human", "Fighter");
+    if (rollVictoryLoot(hero).length > 0) drops++;
+  }
+  const rate = drops / trials;
+  console.log(`drop rate: ${(rate * 100).toFixed(1)}% over ${trials} fresh-hero rolls`);
+  check("drop rate sits at 25–35%", rate >= 0.25 && rate <= 0.35);
+
+  // Weapon equip: Fighter d10 steps to d12 at tier 1.
+  {
+    setSeed(4242);
+    const hero = new Character("Looter", "Human", "Fighter");
+    hero.armorTier = 2; // force the weapon slot
+    let lines: string[] = [];
+    for (let i = 0; i < 500 && lines.length === 0; i++) lines = rollVictoryLoot(hero);
+    check("fighter tier-1 weapon equips and steps the die d10 -> d12",
+      lines.some((l) => l.includes("equipped")) && hero.damageDice === 12 && hero.weaponTier === 1);
+  }
+  // Barbarian at the d12 ceiling gains flat damage instead.
+  {
+    setSeed(4343);
+    const hero = new Character("Looter", "Half-Orc", "Barbarian");
+    hero.armorTier = 2;
+    let lines: string[] = [];
+    for (let i = 0; i < 500 && lines.length === 0; i++) lines = rollVictoryLoot(hero);
+    check("barbarian tier-1 weapon grants +1 flat damage (die stays d12)",
+      hero.damageDice === 12 && hero.weaponBonus === 1 && hero.weaponTier === 1);
+  }
+  // Conversion: a level-3 Monk's d8 fists already match tier 1 (d8),
+  // so the drop sells; tier 2 (d10) then equips for real.
+  {
+    setSeed(4545);
+    const hero = new Character("Looter", "Human", "Monk");
+    hero.damageDice = 8; // Ki-Empowered Strikes (level 3)
+    hero.armorTier = 2;
+    const gold0 = hero.gold;
+    let lines: string[] = [];
+    for (let i = 0; i < 500 && lines.length === 0; i++) lines = rollVictoryLoot(hero);
+    check("monk tier-1 drop converts to 12g (not better than d8 fists)",
+      lines.some((l) => l.includes("sold for 12g")) && hero.gold === gold0 + 12 && hero.weaponTier === 1 && hero.damageDice === 8);
+    lines = [];
+    for (let i = 0; i < 500 && lines.length === 0; i++) lines = rollVictoryLoot(hero);
+    check("monk tier-2 drop equips at d10",
+      lines.some((l) => l.includes("equipped")) && hero.damageDice === 10 && hero.weaponTier === 2);
+  }
+  // Armor: +1 AC per tier, and a Ranger keeps bow range after a rename.
+  {
+    setSeed(4646);
+    const hero = new Character("Looter", "Human", "Ranger");
+    const ac0 = hero.ac;
+    hero.weaponTier = 2; // force the armor slot
+    let lines: string[] = [];
+    for (let i = 0; i < 500 && lines.length === 0; i++) lines = rollVictoryLoot(hero);
+    check("armor tier 1 equips for +1 AC", hero.ac === ac0 + 1 && hero.armorTier === 1 && !!hero.armorName);
+    const hero2 = new Character("Looter", "Human", "Ranger");
+    hero2.armorTier = 2;
+    for (let i = 0; i < 500 && hero2.weaponTier === 0; i++) rollVictoryLoot(hero2);
+    const combat = new Combat(hero2, makeMonster("Goblin Scout"));
+    check("ranger stays ranged after a loot weapon rename", hero2.weaponTier > 0 && combat.playerRanged());
+  }
+  // Caps: once both slots are maxed, loot rolls stop entirely.
+  {
+    const hero = new Character("Looter", "Human", "Fighter");
+    hero.weaponTier = 2;
+    hero.armorTier = 2;
+    check("no upgrades possible at both caps", !upgradePossible(hero));
+    let any = false;
+    for (let seed = 0; seed < 200; seed++) {
+      setSeed(990000 + seed);
+      if (rollVictoryLoot(hero).length > 0) any = true;
+    }
+    check("no drops at all once both slots are capped", !any);
   }
 }
 

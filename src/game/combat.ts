@@ -9,18 +9,8 @@
 import { randint, rollDice } from "./rng.js";
 import type { Character } from "./character.js";
 import { xpForMonster, type Monster } from "./registries.js";
+import { rollVictoryLoot } from "./loot.js";
 import { BattleGrid, type Pos } from "./grid.js";
-
-/**
- * Weapons that strike from anywhere on the grid. Everything else is a melee
- * weapon: the hero must stand next to the monster to use it.
- */
-const RANGED_WEAPONS = new Set([
-  "Longbow", // Ranger
-  "Fire Bolt Cantrip", // Wizard
-  "Eldritch Blast", // Warlock
-  "Chromatic Orb", // Sorcerer
-]);
 
 /**
  * Abilities that work at any range regardless of the class's weapon.
@@ -102,9 +92,11 @@ export class Combat {
 
   // ---------------------------------------------------------- grid movement
 
-  /** True when the hero's weapon strikes from anywhere on the board. */
+  /** True when the hero's weapon strikes from anywhere on the board.
+   *  Reads the flag recorded at creation, NOT the weapon's current
+   *  name — loot drops rename weapons (see loot.ts). */
   playerRanged(): boolean {
-    return RANGED_WEAPONS.has(this.player.weapon);
+    return this.player.weaponRanged;
   }
 
   /** True when the hero can currently land their weapon attack. */
@@ -467,6 +459,9 @@ export class Combat {
     const gold = randint(5, 20);
     this.player.gold += gold;
     lines.push(`💰 You loot ${gold} gold pieces from the defeated target.`);
+    // Gear drops (Dec 26): a chance at a weapon/armor upgrade, or gold
+    // when the drop isn't an upgrade. See loot.ts for the rules.
+    lines.push(...rollVictoryLoot(this.player));
     // XP scales with how scary the monster was. Level-ups (with fanfare)
     // are handled inside gainXp().
     lines.push(...this.player.gainXp(xpForMonster(this.monster)));
@@ -590,6 +585,13 @@ export class Combat {
 
     if (this.player.speciesName === "Aasimar") {
       damage += 2; // Radiant Soul passive
+    }
+
+    // Loot weapon flat bonus (d12-ceiling tiers grant +damage instead
+    // of a bigger die — see loot.ts).
+    if (this.player.weaponBonus > 0) {
+      damage += this.player.weaponBonus;
+      lines.push(`  🗡️ [${this.player.weapon}] +${this.player.weaponBonus} damage!`);
     }
 
     this.monster.hp -= damage;

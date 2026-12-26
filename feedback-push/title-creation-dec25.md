@@ -130,3 +130,12 @@ scrolled off the top, review card text fully separated.
   that the save survives an itch page reload before this ships.
 - Screenshot QA ran in headless Chromium at phone sizes, not on the
   S21 FE itself; the local test file is the phone check.
+
+## Push — Fri Dec 25, 2026, 08:10 AM PST
+
+Danny phone-tested the local build and said "that build is perfect," then authorized: "Push it to both."
+
+- Build shipped: `dnd-rpg-web-alpha.html`, 2,103,471 bytes, sha256 `babeef31bda155902d0b8b6013addc1a18cd82566ada7bfc2277a7dcdae59915` — verified byte-identical to the phone-tested `feedback-push/local-test-title-creation-dec25.html` before pushing. No game code changed.
+- Local commit: `fb5727e` — "Title screen + stepped creation + save/Continue…"
+- GitHub: pushed via `gh_push.py`, remote commit `f7f1dbf07fa2` on Dam1tDanny/dnd-rpg-web (main). Verified by fetching the raw `dnd-rpg-web-alpha.html` back from GitHub main: 2,103,471 bytes, sha256 identical to the tested build. ✅ LIVE.
+- itch.io: `~/workspace/dnd-rpg-web/itch-upload.zip` rebuilt containing the new build as `index.html`; verified by reading the zip entry back — 2,103,471 bytes, sha256 identical. Zip staged; the upload itself is done as a separate browser step (project edit id 5175075), so itch still serves the Dec 24 layout build until that step runs.

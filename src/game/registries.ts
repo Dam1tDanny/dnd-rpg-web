@@ -257,13 +257,101 @@ export function xpForMonster(m: Monster): number {
   return m.maxHp + m.attack_bonus * 5;
 }
 
+/**
+ * Weapons that strike from anywhere on the combat grid. Everything else
+ * is melee. Lives here (not combat.ts) so Character can record whether
+ * the hero's STARTING weapon is ranged — loot drops rename the weapon,
+ * and a Ranger must not lose bow range because the drop is called a
+ * "shortbow" instead of the registry's "Longbow".
+ */
+export const RANGED_WEAPONS = new Set([
+  "Longbow", // Ranger
+  "Fire Bolt Cantrip", // Wizard
+  "Eldritch Blast", // Warlock
+  "Chromatic Orb", // Sorcerer
+]);
+
 export const ENCOUNTER_TABLES: Record<string, EncounterDef[]> = {
   Forest: [
-    { range: [1, 55], name: "Goblin Scout", base_hp: 7, ac: 12, dex_mod: 2, attack_bonus: 4, damage_sides: 6, damage_bonus: 2, cr: "1/4", min_depth: 0 },
-    { range: [56, 90], name: "Dire Wolf", base_hp: 18, ac: 14, dex_mod: 2, attack_bonus: 4, damage_sides: 6, damage_bonus: 2, cr: "1", min_depth: 0 },
-    { range: [91, 100], name: "Owlbear", base_hp: 45, ac: 13, dex_mod: 1, attack_bonus: 6, damage_sides: 8, damage_bonus: 4, cr: "3", min_depth: 600 },
+    // CR 1/8–1/4 roster expansion (Dec 26, 2026 — Danny: friends at a
+    // Christmas dinner found the old 3-monster roster thin). Stat blocks
+    // are the 5e blocks scaled to this game's numbers (compare Goblin
+    // Scout = the game's CR 1/4 anchor: 7 HP, AC 12, +4, 1d6+2).
+    // Weights are range widths; getBiomeMonster renormalizes over the
+    // depth-eligible pool, so min_depth gates when each joins the mix:
+    // the CR 1/8 trio + Goblin carry the opening stretch, the CR 1/4
+    // beasts filter in with depth, and the Owlbear stays the deep one.
+    { range: [1, 14], name: "Giant Rat", base_hp: 5, ac: 12, dex_mod: 2, attack_bonus: 4, damage_sides: 4, damage_bonus: 2, cr: "1/8", min_depth: 0 },
+    { range: [15, 24], name: "Stirge", base_hp: 3, ac: 14, dex_mod: 3, attack_bonus: 5, damage_sides: 4, damage_bonus: 3, cr: "1/8", min_depth: 0 },
+    { range: [25, 36], name: "Bandit", base_hp: 9, ac: 12, dex_mod: 1, attack_bonus: 3, damage_sides: 6, damage_bonus: 1, cr: "1/8", min_depth: 0 },
+    { range: [37, 64], name: "Goblin Scout", base_hp: 7, ac: 12, dex_mod: 2, attack_bonus: 4, damage_sides: 6, damage_bonus: 2, cr: "1/4", min_depth: 0 },
+    { range: [65, 69], name: "Dire Wolf", base_hp: 18, ac: 14, dex_mod: 2, attack_bonus: 4, damage_sides: 6, damage_bonus: 2, cr: "1", min_depth: 0 },
+    { range: [70, 77], name: "Giant Centipede", base_hp: 6, ac: 13, dex_mod: 2, attack_bonus: 4, damage_sides: 4, damage_bonus: 2, cr: "1/4", min_depth: 150 },
+    { range: [78, 85], name: "Giant Frog", base_hp: 14, ac: 11, dex_mod: 1, attack_bonus: 3, damage_sides: 6, damage_bonus: 1, cr: "1/4", min_depth: 150 },
+    { range: [86, 89], name: "Wolf", base_hp: 11, ac: 13, dex_mod: 2, attack_bonus: 4, damage_sides: 6, damage_bonus: 2, cr: "1/4", min_depth: 250 },
+    { range: [90, 92], name: "Giant Poisonous Snake", base_hp: 10, ac: 14, dex_mod: 2, attack_bonus: 5, damage_sides: 6, damage_bonus: 2, cr: "1/4", min_depth: 400 },
+    { range: [93, 100], name: "Owlbear", base_hp: 45, ac: 13, dex_mod: 1, attack_bonus: 6, damage_sides: 8, damage_bonus: 4, cr: "3", min_depth: 600 },
   ],
 };
+
+/**
+ * Victory loot (Dec 26, 2026 — Danny's call, closing the Dec 17 loot
+ * proposal's open question): basic weapons and armor a small step up
+ * from starting gear. Deliberately NOT the proposal's trinket/whetstone
+ * economy — just gear, two tiers, hard caps, so luck can't stack a
+ * level-1 hero into plate mail.
+ *
+ * Weapon tiers: tier 1 steps the damage die one size up from the hero's
+ * class starting die (d6→d8→d10→d12); tier 2 steps it again. A hero
+ * already at d12 (Barbarian) gains +1 flat damage per tier instead
+ * (weaponBonus). Armor tiers: +1 AC each, cap 2 total.
+ *
+ * Drop names are picked by the hero's weapon family so a drop never
+ * renames a bow into a sword (range is tracked separately anyway) and
+ * casters get foci, not blades. Plain working gear — no magic sparkle.
+ */
+export type WeaponFamily = "melee" | "ranged" | "spell" | "monk";
+
+export const WEAPON_DROP_NAMES: Record<WeaponFamily, [string[], string[]]> = {
+  melee: [
+    ["Soldier's Shortsword", "Sturdy Handaxe", "Militia Spear", "Guard's Mace", "Brigand's Cleaver"],
+    ["Knight's Longsword", "Warden's Blade", "Stout Warhammer", "Captain's Saber"],
+  ],
+  ranged: [
+    ["Sturdy Longbow", "Soldier's Shortbow", "Yew Hunting Bow"],
+    ["Knight's Longbow", "Warden's Bow", "Elm War Bow"],
+  ],
+  spell: [
+    ["Runed Wand", "Soldier's Focus", "Carved Spellrod"],
+    ["Warden's Wand", "Knight's Focus", "Ash Battle Rod"],
+  ],
+  monk: [
+    ["Sturdy Handwraps", "Weighted Handwraps"],
+    ["Iron-Banded Handwraps", "Warden's Handwraps"],
+  ],
+};
+
+export const ARMOR_DROP_NAMES: [string[], string[]] = [
+  ["Reinforced Leathers", "Padded Gambeson", "Sturdy Chain Shirt", "Boiled-Leather Vest"],
+  ["Brigand's Mail", "Guard's Chainmail", "Warden's Hauberk"],
+];
+
+/** Gold a dropped item converts to when it isn't an upgrade. */
+export const LOOT_SELL_VALUE: Record<number, number> = { 1: 12, 2: 20 };
+
+/** Chance (percent) that a victory drops gear, while an upgrade is possible. */
+export const LOOT_DROP_CHANCE = 30;
+
+/** Weapon/armor tier caps — the whole ladder is two steps. */
+export const MAX_GEAR_TIER = 2;
+
+/** One die-size step up the ladder, capped at d12. */
+export function stepUpDie(die: number): number {
+  const ladder = [4, 6, 8, 10, 12];
+  const i = ladder.indexOf(die);
+  if (i < 0) return die;
+  return ladder[Math.min(i + 1, ladder.length - 1)];
+}
 
 /**
  * Picks a monster for a biome, weighted by each entry's range width.

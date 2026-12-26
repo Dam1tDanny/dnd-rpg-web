@@ -183,12 +183,15 @@ function buildGoblin(): MonsterAvatar {
   return { group: g, labelHeight: 1.95, bobAmp: 0.045 };
 }
 
-/** Dire Wolf: quadruped ~2.3 long, shoulder height ~1.15. Faces +z. */
-function buildWolf(): MonsterAvatar {
+/**
+ * Wolf builder, two sizes (Dec 26): the Dire Wolf (grey, ~2.3 long) and
+ * the ordinary Wolf (CR 1/4 — browner, ~3/4 scale, ears up not pinned).
+ */
+function buildWolf(kind: "dire" | "wolf" = "dire"): MonsterAvatar {
   const g = new THREE.Group();
-  const fur = mat(0x5a5e66);
-  const furDark = mat(0x3e4249);
-  const furLight = mat(0x8a8f98);
+  const fur = mat(kind === "dire" ? 0x5a5e66 : 0x6e5a43);
+  const furDark = mat(kind === "dire" ? 0x3e4249 : 0x4c3d2c);
+  const furLight = mat(kind === "dire" ? 0x8a8f98 : 0x9c8a70);
 
   // Barrel body, chest deeper than hips.
   const body = mesh(new THREE.SphereGeometry(0.52, 14, 11), fur, 0, 0.92, -0.1);
@@ -291,6 +294,11 @@ function buildWolf(): MonsterAvatar {
   }
   g.add(head);
 
+  if (kind === "wolf") {
+    // Ordinary wolf: same silhouette, smaller and lighter on its feet.
+    g.scale.setScalar(0.74);
+    return { group: g, labelHeight: 1.45, bobAmp: 0.035 };
+  }
   return { group: g, labelHeight: 1.85, bobAmp: 0.03 };
 }
 
@@ -410,13 +418,360 @@ function buildOwlbear(): MonsterAvatar {
   return { group: g, labelHeight: 3.65, bobAmp: 0.05 };
 }
 
+/** Giant Rat: dog-sized, low-slung, pink tail snaking behind. Faces +z. */
+function buildGiantRat(): MonsterAvatar {
+  const g = new THREE.Group();
+  const fur = mat(0x5c4a38);
+  const furDark = mat(0x42342a);
+  const pink = mat(0xb98a7a, { roughness: 0.6 });
+
+  const body = mesh(new THREE.SphereGeometry(0.4, 12, 10), fur, 0, 0.42, -0.1);
+  body.scale.set(0.85, 0.8, 1.5);
+  g.add(body);
+  const rump = mesh(new THREE.SphereGeometry(0.36, 11, 9), furDark, 0, 0.46, -0.55);
+  rump.scale.set(0.9, 0.85, 1.0);
+  g.add(rump);
+  // Coarse back ridge.
+  for (let i = 0; i < 5; i++) {
+    const spike = mesh(new THREE.ConeGeometry(0.05, 0.2, 5), furDark, 0, 0.78 - i * 0.03, 0.25 - i * 0.22);
+    spike.rotation.x = -0.5;
+    spike.scale.x = 0.4;
+    g.add(spike);
+  }
+  // Short legs + pink feet.
+  for (const sx of [-1, 1]) {
+    for (const zz of [0.28, -0.52]) {
+      g.add(limb(V(sx * 0.22, 0.3, zz), V(sx * 0.24, 0.06, zz + 0.03), 0.07, furDark));
+      const foot = mesh(new THREE.BoxGeometry(0.11, 0.05, 0.22), pink, sx * 0.24, 0.03, zz + 0.1);
+      g.add(foot);
+    }
+  }
+  // Long scaly tail, segmented and curling.
+  const tailPts = [V(0, 0.4, -0.85), V(0.1, 0.28, -1.25), V(-0.08, 0.16, -1.6), V(0.14, 0.1, -1.9), V(0.3, 0.14, -2.05)];
+  for (let i = 0; i < tailPts.length - 1; i++) {
+    g.add(limb(tailPts[i], tailPts[i + 1], 0.055 - i * 0.008, pink));
+  }
+  // Wedge head, round ears, incisors.
+  const head = new THREE.Group();
+  head.position.set(0, 0.48, 0.55);
+  const skull = mesh(new THREE.SphereGeometry(0.26, 12, 10), fur);
+  skull.scale.set(0.85, 0.85, 1.1);
+  head.add(skull);
+  const snout = mesh(new THREE.ConeGeometry(0.16, 0.42, 8), furDark, 0, -0.06, 0.3);
+  snout.rotation.x = Math.PI / 2 + 0.15;
+  snout.scale.set(0.85, 1, 0.8);
+  head.add(snout);
+  const nose = mesh(new THREE.SphereGeometry(0.055, 8, 6), pink, 0, -0.02, 0.52);
+  head.add(nose);
+  for (const sx of [-1, 1]) {
+    const ear = mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.03, 10), pink, sx * 0.15, 0.24, -0.05);
+    ear.rotation.x = 0.4;
+    ear.rotation.z = sx * -0.3;
+    head.add(ear);
+    const eye = mesh(new THREE.SphereGeometry(0.04, 8, 6), mat(0xb03030, { emissive: 0x660000, emissiveIntensity: 0.9, roughness: 0.4 }), sx * 0.13, 0.08, 0.2);
+    eye.castShadow = false;
+    head.add(eye);
+    // Whiskers.
+    for (let w = 0; w < 3; w++) {
+      head.add(limb(V(sx * 0.08, -0.04 + w * 0.03, 0.42), V(sx * 0.42, -0.1 + w * 0.07, 0.62), 0.006, IVORY()));
+    }
+  }
+  // Big yellow incisors.
+  for (const sx of [-1, 1]) {
+    const tooth = mesh(new THREE.BoxGeometry(0.05, 0.16, 0.03), mat(0xd8c86a), sx * 0.045, -0.2, 0.38);
+    tooth.rotation.x = 0.15;
+    head.add(tooth);
+  }
+  g.add(head);
+  return { group: g, labelHeight: 1.15, bobAmp: 0.03 };
+}
+
+/** Stirge: a fist-sized body on leathery wings, all proboscis. Hovers. */
+function buildStirge(): MonsterAvatar {
+  const g = new THREE.Group();
+  const hide = mat(0x7a4a3a);
+  const wing = mat(0x9a5a44, { roughness: 0.7 });
+  const body = new THREE.Group();
+  body.position.y = 1.25; // it flies — combat staging bobs the group
+
+  const abdomen = mesh(new THREE.SphereGeometry(0.24, 11, 9), hide, 0, 0, -0.1);
+  abdomen.scale.set(0.9, 0.9, 1.4);
+  body.add(abdomen);
+  const thorax = mesh(new THREE.SphereGeometry(0.17, 10, 8), mat(0x5f382a), 0, 0.03, 0.18);
+  body.add(thorax);
+  // Leathery wings, swept up in a V.
+  for (const sx of [-1, 1]) {
+    const w = mesh(new THREE.ConeGeometry(0.34, 1.15, 4), wing, sx * 0.52, 0.34, -0.08);
+    w.rotation.z = sx * -1.95;
+    w.rotation.y = sx * 0.35;
+    w.scale.set(1, 1, 0.16);
+    body.add(w);
+  }
+  // Four dangling clawed legs.
+  for (const sx of [-1, 1]) {
+    for (const zz of [0.12, -0.18]) {
+      body.add(limb(V(sx * 0.1, -0.1, zz), V(sx * 0.2, -0.34, zz - 0.05), 0.028, mat(0x4a2c20)));
+      const claw = mesh(new THREE.ConeGeometry(0.025, 0.1, 5), IVORY(), sx * 0.21, -0.4, zz - 0.06);
+      claw.rotation.x = Math.PI;
+      body.add(claw);
+    }
+  }
+  // Head: bulging eyes + the needle.
+  for (const sx of [-1, 1]) {
+    const eye = mesh(new THREE.SphereGeometry(0.075, 9, 7), EYE(), sx * 0.1, 0.1, 0.3);
+    eye.castShadow = false;
+    body.add(eye);
+  }
+  const needle = mesh(new THREE.ConeGeometry(0.035, 0.62, 6), mat(0x2c2422, { roughness: 0.4 }), 0, -0.05, 0.55);
+  needle.rotation.x = Math.PI / 2 + 0.25;
+  body.add(needle);
+  g.add(body);
+  return { group: g, labelHeight: 1.95, bobAmp: 0.09 };
+}
+
+/** Giant Centipede: segments rearing up out of the leaf litter. */
+function buildGiantCentipede(): MonsterAvatar {
+  const g = new THREE.Group();
+  const shell = mat(0x8a5a26, { roughness: 0.5 });
+  const shellDark = mat(0x5f3c1a, { roughness: 0.5 });
+  const legMat = mat(0xc9a86a);
+
+  // Body path: flat along the ground at the back, rearing up at front.
+  const path: THREE.Vector3[] = [];
+  const N = 11;
+  for (let i = 0; i < N; i++) {
+    const t = i / (N - 1); // 0 = head end (front, +z), 1 = tail
+    const z = 1.15 - t * 2.5;
+    const y = t < 0.35 ? 0.95 - t * 2.2 : 0.18;
+    path.push(V(0, Math.max(0.18, y), z));
+  }
+  path.forEach((p, i) => {
+    const r = 0.21 - Math.abs(i - 2) * 0.008;
+    const seg = mesh(new THREE.SphereGeometry(r, 10, 8), i % 2 ? shell : shellDark, p.x, p.y, p.z);
+    seg.scale.set(1.15, 0.8, 1.05);
+    g.add(seg);
+    // A pair of legs per segment, splayed.
+    for (const sx of [-1, 1]) {
+      const hip = V(p.x + sx * r * 1.05, p.y - 0.04, p.z);
+      const foot = V(p.x + sx * (r + 0.3), Math.max(0.03, p.y - 0.42), p.z + (i % 2 ? 0.06 : -0.06));
+      g.add(limb(hip, foot, 0.028, legMat));
+    }
+  });
+  // Head: antennae + fangs.
+  const headP = path[0];
+  for (const sx of [-1, 1]) {
+    g.add(limb(V(sx * 0.08, headP.y + 0.1, headP.z + 0.15), V(sx * 0.34, headP.y + 0.42, headP.z + 0.55), 0.016, legMat));
+    const fang = mesh(new THREE.ConeGeometry(0.04, 0.22, 5), IVORY(), sx * 0.11, headP.y - 0.2, headP.z + 0.22);
+    fang.rotation.x = Math.PI - 0.4;
+    g.add(fang);
+    const eye = mesh(new THREE.SphereGeometry(0.032, 7, 6), mat(0x1c1410, { roughness: 0.3 }), sx * 0.13, headP.y + 0.08, headP.z + 0.14);
+    eye.castShadow = false;
+    g.add(eye);
+  }
+  return { group: g, labelHeight: 1.6, bobAmp: 0.04 };
+}
+
+/** Giant Poisonous Snake: coils on the ground, neck up, tongue out. */
+function buildGiantSnake(): MonsterAvatar {
+  const g = new THREE.Group();
+  const scale = mat(0x3f6b34, { roughness: 0.45 });
+  const scaleDark = mat(0x27401f, { roughness: 0.45 });
+  const belly = mat(0xc9bd8a, { roughness: 0.6 });
+
+  // Two stacked coils.
+  for (const [r, y, m] of [[0.62, 0.14, scale], [0.45, 0.38, scaleDark]] as const) {
+    const coil = mesh(new THREE.TorusGeometry(r, 0.17, 9, 22), m, 0, y, -0.15);
+    coil.rotation.x = Math.PI / 2;
+    g.add(coil);
+  }
+  // Tail tip slipping out of the coils.
+  g.add(limb(V(-0.55, 0.14, -0.3), V(-1.0, 0.1, -0.62), 0.09, scaleDark));
+  g.add(limb(V(-1.0, 0.1, -0.62), V(-1.3, 0.12, -0.5), 0.05, scale));
+  // Neck rising in an S from the coils to the head.
+  const neckPts = [V(0.25, 0.4, 0.28), V(0.18, 0.85, 0.42), V(0.05, 1.25, 0.36), V(0, 1.52, 0.5)];
+  for (let i = 0; i < neckPts.length - 1; i++) {
+    g.add(limb(neckPts[i], neckPts[i + 1], 0.155 - i * 0.015, i === 1 ? belly : scale));
+  }
+  // Head: flat wedge, eyes, forked tongue, fangs.
+  const head = new THREE.Group();
+  head.position.set(0, 1.6, 0.58);
+  head.rotation.x = 0.25;
+  const skull = mesh(new THREE.SphereGeometry(0.2, 11, 9), scale);
+  skull.scale.set(1.05, 0.62, 1.45);
+  head.add(skull);
+  const jaw = mesh(new THREE.BoxGeometry(0.26, 0.06, 0.44), belly, 0, -0.1, 0.08);
+  head.add(jaw);
+  for (const sx of [-1, 1]) {
+    const eye = mesh(new THREE.SphereGeometry(0.042, 8, 6), EYE(), sx * 0.11, 0.08, 0.14);
+    eye.castShadow = false;
+    head.add(eye);
+    const fang = mesh(new THREE.ConeGeometry(0.028, 0.15, 5), IVORY(), sx * 0.08, -0.14, 0.3);
+    fang.rotation.x = Math.PI;
+    head.add(fang);
+    const tongue = mesh(new THREE.BoxGeometry(0.025, 0.015, 0.3), mat(0xc23b4e), sx * 0.045, -0.06, 0.5);
+    tongue.rotation.y = sx * 0.28;
+    head.add(tongue);
+  }
+  g.add(head);
+  return { group: g, labelHeight: 2.15, bobAmp: 0.03 };
+}
+
+/** Giant Frog: a squat green boulder with eyes on top. Faces +z. */
+function buildGiantFrog(): MonsterAvatar {
+  const g = new THREE.Group();
+  const skin = mat(0x5a7038);
+  const skinDark = mat(0x42552a);
+  const throat = mat(0xd8cf9a);
+
+  const body = mesh(new THREE.SphereGeometry(0.58, 14, 11), skin, 0, 0.5, -0.05);
+  body.scale.set(1.15, 0.78, 1.05);
+  g.add(body);
+  // Warty bumps.
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2;
+    const bump = mesh(new THREE.SphereGeometry(0.07, 7, 6), skinDark, Math.cos(a) * 0.4, 0.82 - Math.abs(Math.sin(a)) * 0.12, -0.1 + Math.sin(a) * 0.35);
+    g.add(bump);
+  }
+  // Pale throat sac.
+  const sac = mesh(new THREE.SphereGeometry(0.34, 11, 9), throat, 0, 0.38, 0.38);
+  sac.scale.set(1.05, 0.8, 0.7);
+  g.add(sac);
+  // Head is all brow + mouth line.
+  const brow = mesh(new THREE.SphereGeometry(0.42, 12, 9), skin, 0, 0.78, 0.3);
+  brow.scale.set(1.15, 0.6, 0.8);
+  g.add(brow);
+  const mouth = mesh(new THREE.BoxGeometry(0.62, 0.035, 0.05), skinDark, 0, 0.62, 0.62);
+  mouth.rotation.x = 0.2;
+  g.add(mouth);
+  for (const sx of [-1, 1]) {
+    // Eye turrets.
+    const turret = mesh(new THREE.SphereGeometry(0.13, 9, 7), skin, sx * 0.26, 1.0, 0.32);
+    g.add(turret);
+    const eye = mesh(new THREE.SphereGeometry(0.095, 9, 7), mat(0xd8a83a, { emissive: 0x8a5a00, emissiveIntensity: 0.5, roughness: 0.3 }), sx * 0.26, 1.06, 0.36);
+    eye.castShadow = false;
+    g.add(eye);
+    const pupil = mesh(new THREE.BoxGeometry(0.11, 0.028, 0.03), mat(0x14100c), sx * 0.26, 1.07, 0.45);
+    g.add(pupil);
+    // Folded hind leg: big thigh + long foot.
+    const thigh = mesh(new THREE.SphereGeometry(0.3, 10, 8), skinDark, sx * 0.62, 0.42, -0.28);
+    thigh.scale.set(0.6, 0.9, 1.3);
+    g.add(thigh);
+    const foot = mesh(new THREE.BoxGeometry(0.16, 0.06, 0.55), skin, sx * 0.6, 0.04, 0.18);
+    g.add(foot);
+    // Slim front leg planted.
+    g.add(limb(V(sx * 0.34, 0.45, 0.42), V(sx * 0.4, 0.06, 0.5), 0.06, skin));
+    for (let t = -1; t <= 1; t++) {
+      const toe = mesh(new THREE.ConeGeometry(0.028, 0.16, 5), skin, sx * 0.4 + t * 0.06, 0.03, 0.62);
+      toe.rotation.x = Math.PI / 2;
+      g.add(toe);
+    }
+  }
+  return { group: g, labelHeight: 1.5, bobAmp: 0.05 };
+}
+
+/** Bandit: hooded, leather-clad, short sword out. Faces +z. */
+function buildBandit(): MonsterAvatar {
+  const g = new THREE.Group();
+  const cloth = mat(0x4a4038);
+  const leatherM = LEATHER();
+  const skin = mat(0xc9a180);
+  const hood = mat(0x3a4a34);
+
+  // Legs in worn boots.
+  for (const sx of [-1, 1]) {
+    g.add(limb(V(sx * 0.14, 0.85, 0), V(sx * 0.17, 0.45, 0.03), 0.085, cloth));
+    g.add(limb(V(sx * 0.17, 0.45, 0.03), V(sx * 0.18, 0.08, 0.02), 0.07, leatherM));
+    const boot = mesh(new THREE.BoxGeometry(0.13, 0.08, 0.3), leatherM, sx * 0.18, 0.04, 0.09);
+    g.add(boot);
+  }
+  // Torso: leather cuirass over a tunic, belt with a pouch.
+  const torso = mesh(new THREE.CylinderGeometry(0.26, 0.32, 0.66, 10), leatherM, 0, 1.18, 0);
+  g.add(torso);
+  const tunic = mesh(new THREE.CylinderGeometry(0.33, 0.38, 0.22, 10), cloth, 0, 0.82, 0);
+  g.add(tunic);
+  const belt = mesh(new THREE.TorusGeometry(0.31, 0.04, 7, 16), mat(0x2c2018), 0, 0.98, 0);
+  belt.rotation.x = Math.PI / 2;
+  g.add(belt);
+  const pouch = mesh(new THREE.BoxGeometry(0.16, 0.2, 0.09), cloth, 0.26, 0.86, 0.2);
+  g.add(pouch);
+  // Cloak over the back.
+  const cloak = mesh(new THREE.ConeGeometry(0.42, 1.15, 9, 1, true), hood, 0, 1.25, -0.16);
+  cloak.rotation.x = 0.16;
+  g.add(cloak);
+
+  // Right arm raised with a short sword; left arm loose.
+  g.add(limb(V(0.28, 1.44, 0.02), V(0.48, 1.24, 0.2), 0.07, cloth));
+  g.add(limb(V(0.48, 1.24, 0.2), V(0.52, 1.44, 0.4), 0.055, skin));
+  g.add(mesh(new THREE.SphereGeometry(0.075, 8, 7), skin, 0.52, 1.46, 0.42));
+  const sword = new THREE.Group();
+  sword.position.set(0.52, 1.46, 0.42);
+  sword.rotation.set(-0.4, 0, -0.3);
+  sword.add(mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.16, 7), leatherM, 0, 0.02, 0));
+  sword.add(mesh(new THREE.BoxGeometry(0.15, 0.03, 0.045), mat(0x7a6a4a, { metalness: 0.5, roughness: 0.5 }), 0, 0.12, 0));
+  sword.add(mesh(new THREE.BoxGeometry(0.06, 0.5, 0.018), STEEL(), 0, 0.38, 0));
+  const tip = mesh(new THREE.ConeGeometry(0.042, 0.14, 4), STEEL(), 0, 0.7, 0);
+  tip.scale.z = 0.35;
+  tip.rotation.y = Math.PI / 4;
+  sword.add(tip);
+  g.add(sword);
+  g.add(limb(V(-0.28, 1.44, 0.02), V(-0.44, 1.16, 0.14), 0.07, cloth));
+  g.add(limb(V(-0.44, 1.16, 0.14), V(-0.4, 0.94, 0.3), 0.055, skin));
+  g.add(mesh(new THREE.SphereGeometry(0.075, 8, 7), skin, -0.4, 0.92, 0.32));
+
+  // Hooded head with a sly face.
+  const head = new THREE.Group();
+  head.position.set(0, 1.72, 0.02);
+  const face = mesh(new THREE.SphereGeometry(0.21, 12, 10), skin);
+  face.scale.set(0.9, 1.05, 0.95);
+  head.add(face);
+  const hoodMesh = mesh(new THREE.SphereGeometry(0.26, 12, 9, 0, Math.PI * 2, 0, Math.PI * 0.62), hood, 0, 0.05, -0.03);
+  hoodMesh.rotation.x = -0.25;
+  head.add(hoodMesh);
+  const hoodPoint = mesh(new THREE.ConeGeometry(0.12, 0.4, 7), hood, 0, 0.3, -0.22);
+  hoodPoint.rotation.x = -0.9;
+  head.add(hoodPoint);
+  for (const sx of [-1, 1]) {
+    const eye = mesh(new THREE.SphereGeometry(0.032, 7, 6), mat(0x241a12, { roughness: 0.35 }), sx * 0.08, 0.03, 0.19);
+    eye.castShadow = false;
+    head.add(eye);
+  }
+  // Scar + grin.
+  const scar = mesh(new THREE.BoxGeometry(0.02, 0.14, 0.012), mat(0xa87a5f), 0.12, -0.02, 0.2);
+  scar.rotation.z = 0.5;
+  head.add(scar);
+  const grin = mesh(new THREE.BoxGeometry(0.13, 0.022, 0.02), mat(0x5f4034), 0.02, -0.11, 0.19);
+  grin.rotation.z = 0.12;
+  head.add(grin);
+  // Stubble jaw.
+  const jaw = mesh(new THREE.SphereGeometry(0.17, 10, 7), mat(0x8a6a4e), 0, -0.13, 0.05);
+  jaw.scale.set(0.85, 0.6, 0.85);
+  head.add(jaw);
+  g.add(head);
+
+  return { group: g, labelHeight: 2.2, bobAmp: 0.03 };
+}
+
 /** Build a monster avatar by registry name; unknown names get the goblin. */
 export function buildMonsterAvatar(name: string): MonsterAvatar {
   switch (name) {
     case "Dire Wolf":
-      return buildWolf();
+      return buildWolf("dire");
+    case "Wolf":
+      return buildWolf("wolf");
     case "Owlbear":
       return buildOwlbear();
+    case "Giant Rat":
+      return buildGiantRat();
+    case "Stirge":
+      return buildStirge();
+    case "Giant Centipede":
+      return buildGiantCentipede();
+    case "Giant Poisonous Snake":
+      return buildGiantSnake();
+    case "Giant Frog":
+      return buildGiantFrog();
+    case "Bandit":
+      return buildBandit();
     case "Goblin Scout":
     default:
       return buildGoblin();

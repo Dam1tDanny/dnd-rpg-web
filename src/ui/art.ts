@@ -60,11 +60,20 @@ export function heroArt(species: string, className: string): ArtImage | undefine
   return SPECIES_ART[species] ?? CLASS_ART[className];
 }
 
-/** Monster portraits, keyed by monster name from the encounter tables. */
+/** Monster portraits, keyed by monster name from the encounter tables.
+ *  The CR 1/8–1/4 roster portraits joined Dec 26, 2026 (same painterly
+ *  violet-dusk style as the original three). */
 export const MONSTER_ART: Record<string, ArtImage> = {
   "Goblin Scout": img("monster-goblin-scout", "Goblin Scout"),
   "Dire Wolf": img("monster-dire-wolf", "Dire Wolf"),
   Owlbear: img("monster-owlbear", "Owlbear"),
+  "Giant Rat": img("monster-giant-rat", "Giant Rat"),
+  Stirge: img("monster-stirge", "Stirge"),
+  Bandit: img("monster-bandit", "Bandit"),
+  "Giant Centipede": img("monster-giant-centipede", "Giant Centipede"),
+  "Giant Frog": img("monster-giant-frog", "Giant Frog"),
+  Wolf: img("monster-wolf", "Wolf"),
+  "Giant Poisonous Snake": img("monster-giant-poisonous-snake", "Giant Poisonous Snake"),
 };
 
 /** Environmental-event illustrations, keyed by engine event id. */

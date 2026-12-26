@@ -84,7 +84,7 @@ export function exploreSupported(): boolean {
 
 /* ---------- world layout constants (meters; north = -z) ---------- */
 
-const BOUNDARY_R = 50;
+const BOUNDARY_R = 60; // Dec 26, 2026: meadow enlarged (was 50)
 const ENCOUNTER_R = 2.6;
 const PLAYER_SPEED = 6.2;
 const NPC_POS = { x: 1.9, z: 0.6 };
@@ -169,7 +169,7 @@ export function createExplore(cb: ExploreCallbacks, look?: HeroLook): ExploreHan
   // PoGo LAYOUT but preferred the game's own dark colors — the bright
   // daytime sky from the v1 color pass is reverted here.
   scene.background = new THREE.Color(0x1a1428);
-  scene.fog = new THREE.Fog(0x1a1428, 34, 96);
+  scene.fog = new THREE.Fog(0x1a1428, 40, 125);
 
   const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 220);
 
@@ -264,7 +264,7 @@ export function createExplore(cb: ExploreCallbacks, look?: HeroLook): ExploreHan
 
   /* ---------- ground ---------- */
   {
-    const geo = new THREE.CircleGeometry(64, 72, 0, Math.PI * 2);
+    const geo = new THREE.CircleGeometry(78, 72, 0, Math.PI * 2);
     geo.rotateX(-Math.PI / 2);
     const p = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(p.count * 3);
@@ -280,7 +280,7 @@ export function createExplore(cb: ExploreCallbacks, look?: HeroLook): ExploreHan
         0.5 + 0.5 * Math.sin(x * 0.55 + z * 0.35) * Math.cos(z * 0.5 - x * 0.22);
       tmp.copy(cB).lerp(cA, n);
       if (Math.random() < 0.06) tmp.lerp(cC, 0.7);
-      if (d > 50) tmp.multiplyScalar(0.55);
+      if (d > 62) tmp.multiplyScalar(0.55);
       colors[i * 3] = tmp.r;
       colors[i * 3 + 1] = tmp.g;
       colors[i * 3 + 2] = tmp.b;
@@ -345,15 +345,15 @@ export function createExplore(cb: ExploreCallbacks, look?: HeroLook): ExploreHan
       solid?: boolean;
     }
     const treeSpots: TreeSpot[] = [];
-    for (let i = 0; i < 210; i++) {
+    for (let i = 0; i < 175; i++) {
       // dense ring = the thornwood wall
       const a = Math.random() * Math.PI * 2;
-      const r = rand(27, 60);
+      const r = rand(36, 74);
       treeSpots.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, s: rand(0.9, 1.7) });
     }
     const inner: Array<[number, number]> = [
       [-19, 6], [-16, -14], [19, 8], [21, -4], [-7, 15],
-      [9, 16], [16, 15], [-21, -5], [6, -19], [-4, -21],
+      [9, 16], [6, -19], [-4, -21],
     ];
     for (const p of inner) {
       treeSpots.push({
@@ -431,7 +431,7 @@ export function createExplore(cb: ExploreCallbacks, look?: HeroLook): ExploreHan
       let z = 0;
       for (let tries = 0; tries < 8; tries++) {
         const a = Math.random() * Math.PI * 2;
-        const r = rand(9, 52);
+        const r = rand(9, 64);
         x = Math.cos(a) * r;
         z = Math.sin(a) * r;
         if (!rockAvoid.some((c) => (x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r)) break;
@@ -455,7 +455,7 @@ export function createExplore(cb: ExploreCallbacks, look?: HeroLook): ExploreHan
     );
     for (let i = 0; i < 260; i++) {
       const a = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * 30;
+      const r = Math.sqrt(Math.random()) * 38;
       const s = rand(0.7, 1.7);
       e.set(rand(-0.18, 0.18), Math.random() * 3, rand(-0.18, 0.18));
       q.setFromEuler(e);
@@ -1210,14 +1210,14 @@ export function createExplore(cb: ExploreCallbacks, look?: HeroLook): ExploreHan
     const offsets = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4, 2.2, -2.2, Math.PI];
     const dists = [10, 8.5, 12, 9, 11];
     // First pass keeps the whole ring clear of colliders; second pass
-    // only keeps its center clear. Both stay inside radius 46.
+    // only keeps its center clear. Both stay inside radius 56.
     for (const clearance of [ENCOUNTER_R, 0.9]) {
       for (const off of offsets) {
         for (const d of dists) {
           const a = baseAng + off;
           const x = px + Math.cos(a) * d;
           const z = pz + Math.sin(a) * d;
-          if (Math.sqrt(x * x + z * z) > 46) continue;
+          if (Math.sqrt(x * x + z * z) > 56) continue;
           const blocked = colliders.some(
             (c) => (x - c.x) ** 2 + (z - c.z) ** 2 < (c.r + clearance) ** 2,
           );
@@ -1229,13 +1229,13 @@ export function createExplore(cb: ExploreCallbacks, look?: HeroLook): ExploreHan
         }
       }
     }
-    // Fallback (player boxed in): straight ahead, clamped inside 42.
+    // Fallback (player boxed in): straight ahead, clamped inside 52.
     let x = px - Math.sin(camYaw) * 10;
     let z = pz - Math.cos(camYaw) * 10;
     const bd = Math.sqrt(x * x + z * z);
-    if (bd > 42) {
-      x *= 42 / bd;
-      z *= 42 / bd;
+    if (bd > 52) {
+      x *= 52 / bd;
+      z *= 52 / bd;
     }
     encounterRing.group.position.set(x, 0, z);
     encounterRing.group.visible = true;
@@ -1319,7 +1319,7 @@ export function createExplore(cb: ExploreCallbacks, look?: HeroLook): ExploreHan
           boundaryWarned = true;
           toast("The thornwood grows too thick to push through here.", false, 2800);
         }
-      } else if (bd < 46) {
+      } else if (bd < 56) {
         boundaryWarned = false;
       }
       const stepX = nx - player.position.x;

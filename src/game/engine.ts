@@ -55,17 +55,42 @@ export interface WalkEvent {
   goldAfter: number;
 }
 
+/**
+ * Encounter pacing (reworked Dec 26, 2026 — Danny: friends at a
+ * Christmas dinner "could go 800m before any encounter sometimes").
+ *
+ * OLD logic: first node at 200–350m; after a monster node the next node
+ * was 300–500m out, after an event node 150–300m. Nodes were only 60%
+ * monsters, and nothing tracked time-since-monster — so two event nodes
+ * in a row after a monster node could stretch a monster drought past
+ * 800m (350 + 300 + … with the monster share re-rolled each node).
+ *
+ * NEW logic: nodes come every 140–280m regardless of type, and the
+ * engine tracks distanceSinceMonster. At 260m without a monster the
+ * next node is FORCED to be a monster (the 60/40 roll is skipped), and
+ * the next node's distance is capped so a node always lands by 320m
+ * since the last monster. Walk chunks (40m in 3D, tap-sized in 2D) can
+ * overshoot a target by less than one chunk, so the true worst case is
+ * ~320m + one chunk — never the old 800m drought.
+ */
+const NODE_MIN = 140;
+const NODE_MAX = 280;
+const MONSTER_FORCE_AT = 260;
+const MONSTER_PITY_CAP = 320;
+
 export class AdventureEngine {
   player: Character;
   currentBiome = "Forest";
   totalDistance = 0;
   distanceSinceTrigger = 0;
+  /** Meters walked since the last MONSTER encounter (events don't reset it). */
+  distanceSinceMonster = 0;
   nextTriggerTarget: number;
 
   constructor(player: Character, biome = "Forest") {
     this.player = player;
     this.currentBiome = biome;
-    this.nextTriggerTarget = randint(200, 350);
+    this.nextTriggerTarget = randint(120, 220);
   }
 
   walk(meters: number): WalkResult {
@@ -75,6 +100,7 @@ export class AdventureEngine {
     if (this.player.dead) return { lines, monster: null, playerDied: true, event: null, trap: null };
     this.totalDistance += meters;
     this.distanceSinceTrigger += meters;
+    this.distanceSinceMonster += meters;
     lines.push(`👟 Walked ${meters}m. (Total: ${this.totalDistance}m)`);
 
     let monster: Monster | null = null;
@@ -100,23 +126,27 @@ export class AdventureEngine {
   private evaluateLocationNode(): { lines: string[]; monster: Monster | null; event: WalkEvent | null; trap: FigureFourTrap | null } {
     const lines: string[] = ["🎲 [Distance target hit! Resolving encounter...]"];
     const spawnChance = randint(1, 100);
+    // Pity rule: too long without a fight — the wilds provide one.
+    const forced = this.distanceSinceMonster >= MONSTER_FORCE_AT;
 
     let monster: Monster | null = null;
     let event: WalkEvent | null = null;
     let trap: FigureFourTrap | null = null;
-    if (spawnChance <= 60) {
+    if (forced || spawnChance <= 60) {
       monster = getBiomeMonster(this.currentBiome, this.totalDistance);
       if (!monster) lines.push("🌿 The wind blows, but nothing approaches.");
-      this.distanceSinceTrigger = 0;
-      this.nextTriggerTarget = randint(300, 500);
+      if (monster) this.distanceSinceMonster = 0;
     } else {
       const env = this.environmentalEvent();
       lines.push(...env.lines);
       event = env.event;
       trap = env.trap;
-      this.distanceSinceTrigger = 0;
-      this.nextTriggerTarget = randint(150, 300);
     }
+    this.distanceSinceTrigger = 0;
+    // Next node in NODE_MIN–NODE_MAX meters, but never so far out that
+    // the monster pity cap could be crossed before it lands.
+    const pityRoom = Math.max(40, MONSTER_PITY_CAP - this.distanceSinceMonster);
+    this.nextTriggerTarget = Math.min(randint(NODE_MIN, NODE_MAX), pityRoom);
     return { lines, monster, event, trap };
   }
 
